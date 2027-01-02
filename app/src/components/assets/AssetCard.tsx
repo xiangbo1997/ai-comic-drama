@@ -20,6 +20,7 @@ import type { AssetKind, AssetSnapshot } from "@/lib/assets/types";
 import { ASSET_INPUT, assetRequest, assetUrl, textField } from "./asset-api";
 import { AssetVoiceSettings } from "./AssetVoicePicker";
 import { DrawButton } from "./DrawButton";
+import { ImageName } from "./ImageName";
 
 const MAKE = "/api/assets/episode-make";
 const MAX_FILE = 20 * 1024 * 1024;
@@ -189,6 +190,14 @@ export function AssetCard({
           <p className="text-muted-foreground text-xs">
             声音：{asset.voice?.voiceName || "还没配"}
           </p>
+        )}
+        {asset && shown && (
+          <ImageName
+            asset={asset}
+            look={baseVariant(asset)!}
+            image={shown}
+            onChanged={settle}
+          />
         )}
         {state === "failed" && failure && (
           <p role="alert" className="text-destructive text-xs">

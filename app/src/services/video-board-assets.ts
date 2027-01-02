@@ -6,7 +6,8 @@ import {
   CHARACTER_SHEET_INTENT,
   SERIES_SHEET_SOURCE,
 } from "@/lib/assets/character-sheet";
-import type { AssetScope } from "@/lib/assets/types";
+import { lookImageNames } from "@/lib/assets/image-name";
+import type { AssetKind, AssetScope } from "@/lib/assets/types";
 import type { AssetSetMember } from "@/lib/assets/sets";
 import { readAssetVoice } from "@/lib/assets/voice";
 import { WritingHttpError } from "./screenplay/errors";
@@ -93,7 +94,6 @@ export async function generationBoardAssets(
     where: {
       userId,
       revisionId: { in: assets.map((a) => a.currentRevisionId) },
-      OR: [{ selectedMediaId: { not: null } }, { role: "base" }],
     },
     select: {
       id: true,
@@ -106,7 +106,8 @@ export async function generationBoardAssets(
       revisionId: true,
       revision: { select: { assetId: true, definition: true } },
     },
-    orderBy: { id: "asc" },
+    // 和素材页同一个先后，图名的编号才对得上。
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   const media = await db.libraryAssetMedia.findMany({
     where: {
@@ -116,6 +117,7 @@ export async function generationBoardAssets(
     },
     select: {
       id: true,
+      name: true,
       variantId: true,
       contentHash: true,
       technicalStatus: true,
@@ -137,6 +139,10 @@ export async function generationBoardAssets(
   return assets.map((a) => {
     const current = (byAsset.get(a.id) ?? []).filter(
       (v) => v.revisionId === a.currentRevisionId
+    );
+    const names = lookImageNames(
+      { kind: a.kind as AssetKind, name: a.name },
+      current.map((v) => ({ ...v, axes: v.axes as Record<string, unknown> }))
     );
     const approved = current.flatMap((v) => {
       const m = v.selectedMediaId && byId.get(v.selectedMediaId);
@@ -199,6 +205,7 @@ export async function generationBoardAssets(
           {
             variantId: v.id,
             variantName: v.name,
+            title: m.name ?? names.get(v.id),
             mediaId: m.id,
             contentHash: m.contentHash,
             autoBind: m.id === automatic,

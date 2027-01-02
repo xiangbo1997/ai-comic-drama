@@ -2,6 +2,7 @@ import { quoteStartFrame } from "./director-first-frame";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import {
   compileMuseTaskPrompt,
+  museUnitPromptLimit,
   museShotLines,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
@@ -110,7 +111,11 @@ export function createVideoBoardCardPreflight(
         card.generationPlan = planMuseGeneration(card);
         if (card.generationPlan?.tasks.length !== 1)
           throw Error("需要重新核对分段。");
-        card.prompt = compileMuseTaskPrompt(card, card.generationPlan.tasks[0]);
+        if (!card.promptEdited)
+          card.prompt = compileMuseTaskPrompt(
+            card,
+            card.generationPlan.tasks[0]
+          );
       }
       compiled = compileVideoBoardCardPrompt(card, config.protocol);
       input.references =
@@ -240,9 +245,9 @@ export function createVideoBoardCardPreflight(
       if (
         seconds > 10 ||
         seconds < 4 ||
-        compiled.submissionPrompt.length > 400
+        compiled.submissionPrompt.length > museUnitPromptLimit(card)
       ) {
-        input.capabilityIssue = "拍摄单元需要 4–10 秒和不超过 400 字的执行稿。";
+        input.capabilityIssue = `这一段要在 4 到 10 秒之间，文字不超过 ${museUnitPromptLimit(card)} 字。`;
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {

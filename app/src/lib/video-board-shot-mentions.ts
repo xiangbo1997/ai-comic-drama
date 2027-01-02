@@ -102,7 +102,9 @@ export function compileVideoBoardCardPrompt(
     const task = actual?.tasks[0];
     if (!actual || !task || actual.tasks.length !== 1)
       throw Error("复杂镜头需先按方案拆为独立生成卡，不能合并提交。");
-    const prompt = compileMuseTaskPrompt(card, task, concise);
+    const prompt = card.promptEdited
+      ? card.prompt
+      : compileMuseTaskPrompt(card, task, concise);
     // 早期 Muse 编排曾把第一张图片别名误写在总提示词开头，例如
     // “@王秀兰-1真人实拍…”。别名必须属于本卡已绑定的图片，且去掉后其余
     // 文本必须逐字等于当前编译结果，才允许兼容读取。任何其他改动仍阻断。
@@ -205,6 +207,7 @@ export function museRepairSubmission(
   const full = submissionPrompt + "\n" + guidance;
   const plan = card.generationPlan;
   if (
+    card.promptEdited ||
     full.length <= MUSE_UNIT_PROMPT_MAX ||
     !plan?.shootingUnit ||
     !plan.promptVersion

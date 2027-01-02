@@ -911,7 +911,12 @@ export function museTaskCards(
 export function museExecutionIssue(
   card: Pick<
     VideoBoardCard,
-    "direction" | "shotSources" | "duration" | "muse" | "generationPlan"
+    | "direction"
+    | "shotSources"
+    | "duration"
+    | "muse"
+    | "generationPlan"
+    | "promptEdited"
   >,
   refs: VideoBoardCard["references"]
 ) {
@@ -980,7 +985,8 @@ export function museExecutionIssue(
         )
           return prefix + name + " 身份或服装图版本不符。";
     }
-    for (const r of used) {
+    // 作者在句子里点名要的图，不再按原来的出镜名单拦下。
+    for (const r of card.promptEdited ? [] : used) {
       if (
         r.kind === "character" &&
         !p.visible.some(
@@ -1017,6 +1023,9 @@ export function museExecutionIssue(
 }
 
 export const MUSE_UNIT_PROMPT_MAX = 400;
+/** 编排写的文字按上限精简过。作者自己改的字照发，只挡明显写多了的。 */
+export const museUnitPromptLimit = (card: { promptEdited?: true }) =>
+  card.promptEdited ? 3000 : MUSE_UNIT_PROMPT_MAX;
 type ShootingDetail = Partial<
   Record<
     | "movement"

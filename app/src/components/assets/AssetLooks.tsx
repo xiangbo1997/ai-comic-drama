@@ -19,6 +19,7 @@ import { LOOK_CHOICES, type LookKind } from "@/lib/assets/looks";
 import type { AssetSnapshot, AssetVariantSnapshot } from "@/lib/assets/types";
 import { ASSET_INPUT, assetRequest, textField } from "./asset-api";
 import { DrawButton } from "./DrawButton";
+import { ImageName } from "./ImageName";
 
 const MAKE = "/api/assets/episode-make";
 const TITLES = {
@@ -305,6 +306,14 @@ function Look({
             </p>
           )}
         </div>
+        {shown && (
+          <ImageName
+            asset={asset}
+            look={look}
+            image={shown}
+            onChanged={onChanged}
+          />
+        )}
         {state === "failed" && failure && (
           <p role="alert" className="text-destructive text-xs">
             {failure.error ||

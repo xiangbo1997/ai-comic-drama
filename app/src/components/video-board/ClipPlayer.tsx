@@ -10,7 +10,7 @@ import {
   type TimelineItem,
 } from "@/lib/episode-timeline";
 import { VideoBoardImage } from "./VideoBoardImage";
-import { boardReferenceImageHref } from "./VideoBoardPrompt";
+import { boardReferenceImageHref } from "./references";
 
 export type Take = { id: string; videoUrl?: string; duration?: number };
 

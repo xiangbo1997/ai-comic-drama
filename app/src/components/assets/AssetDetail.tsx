@@ -28,6 +28,7 @@ import {
   assetVariantScope,
   type AssetCardAction,
 } from "@/lib/assets/authoring";
+import { ImageName } from "./ImageName";
 import { AssetDefinitionFields } from "./AssetDefinitionFields";
 import { ASSET_IMAGE_RATIOS, pixelRatio } from "@/lib/assets/image-options";
 import {
@@ -518,7 +519,17 @@ export function AssetDetail({
                 )}
               </div>
               <div className="order-1 min-w-0 space-y-3 xl:order-2">
-                <h3 className="font-semibold">{variant.name}</h3>
+                <h3 className="font-semibold">
+                  {variant.role === "base" ? "主图" : variant.name}
+                </h3>
+                {preview && (
+                  <ImageName
+                    asset={asset}
+                    look={variant}
+                    image={preview}
+                    onChanged={onRefresh}
+                  />
+                )}
                 {preview && (
                   <p className="text-muted-foreground text-xs">
                     {selected ? "当前选定参考图" : "候选图 · 待选主图"}
@@ -898,6 +909,12 @@ function AssetCandidates({
                     <ExternalLink size={12} />
                   </a>
                 </div>
+                <ImageName
+                  asset={asset}
+                  look={variant}
+                  image={m}
+                  onChanged={onRefresh}
+                />
                 <p className="text-muted-foreground text-xs">
                   {m.width} × {m.height} · {pixelRatio(m.width, m.height)} ·{" "}
                   {m.source === "upload" ? "用户上传" : "生成候选"} ·{" "}
