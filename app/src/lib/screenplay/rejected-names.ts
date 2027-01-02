@@ -173,6 +173,48 @@ function replacement(name: string, seed: string, avoid: string) {
   return pick(0);
 }
 export type NameSwap = { from: string; to: string };
+/** 换过的名字写进需求，以后每一步都换成同一个。 */
+export const nameSwapRule = ({ from, to }: NameSwap) =>
+  `名字不用${from}，改用${to}。`;
+const decided = (text: string, from: string) =>
+  text.match(
+    new RegExp(`名字不用${from}，改用(\\p{Script=Han}{1,4})。`, "u")
+  )?.[1];
+
+/** 作者自己指定了新名字：“把刘桂兰改成王秀珍”。简称跟着一起换。 */
+export function askedSwaps(message: string): NameSwap[] {
+  return [...message.normalize("NFKC").matchAll(RENAMED)].flatMap((m) => {
+    const from = clean(m[1]);
+    const to = clean(m[2]);
+    if (!from || !to || !surname(from)) return [];
+    const short = { from: token(from), to: token(to) };
+    return short.from === from ? [{ from, to }] : [{ from, to }, short];
+  });
+}
+
+/**
+ * 作者在这部作品的对话里说过不要、稿件里却还有的名字（文档 A21 第 3 条）。
+ * 后来改口，或在自己写的内容里接着用，就不换。
+ */
+export function unwantedInWork(messages: string[], texts: string[]) {
+  const names = new Set<string>();
+  for (const message of messages) {
+    const { rejected, accepted } = nameRules(message);
+    const told = parts(message)
+      .filter((part) => !aboutNames(part))
+      .join("");
+    for (const ban of names)
+      if (told.includes(ban) || accepted.some((name) => name.includes(ban)))
+        names.delete(ban);
+    for (const name of rejected) names.add(token(name));
+  }
+  const used = texts
+    .flatMap(parts)
+    .filter((part) => !aboutNames(part))
+    .join("");
+  return [...names].filter((name) => used.includes(name));
+}
+
 export function nameSwaps(
   names: string[],
   seed: string,
@@ -180,7 +222,7 @@ export function nameSwaps(
 ): NameSwap[] {
   const taken = [avoid, ...names];
   return names.map((from) => {
-    const to = replacement(from, seed, taken.join(" "));
+    const to = decided(avoid, from) ?? replacement(from, seed, taken.join(" "));
     taken.push(to);
     return { from, to };
   });

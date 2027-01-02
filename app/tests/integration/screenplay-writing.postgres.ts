@@ -4014,6 +4014,7 @@ it.each([1, 2, 3])("A13 回执按实耗保留，额度 %i 不越界", async (lim
 
 it.each([
   "首轮通过",
+  "画面重试通过",
   "画面引文失配",
   "声音结果未知",
   // A-155、A-157 旧作品已有骨架，规划起合写合审。逐步写好的四份稿也由正文审核同时承担终审。
@@ -4176,7 +4177,7 @@ it.each([
               (kind) => [kind, "review"]
             )
           : ["skeleton", "review", "script", "review"];
-    const calls = steps.length + 2;
+    const calls = steps.length + (mode === "画面重试通过" ? 3 : 2);
     const report = (a: WritingArtifactSnapshot) => {
       const quote = a.kind === "skeleton" ? "最后推开店门" : "推开店门";
       return {
@@ -4252,7 +4253,7 @@ it.each([
           await Promise.resolve();
           if (!audioStarted) throw new Error("两路审读未并行");
           return responseFor(
-            mode === "画面引文失配" ? "不存在的画面" : "推开店门"
+            mode.startsWith("画面") ? "不存在的画面" : "推开店门"
           );
         });
         charge.mockImplementationOnce(async () => {
@@ -4260,6 +4261,11 @@ it.each([
           if (mode === "声音结果未知") throw new Error("上游断开");
           return responseFor("这店我来开");
         });
+        // A-199 收到但不能用的检查只再做一次，结果不明的不重发。
+        if (mode === "画面引文失配")
+          charge.mockResolvedValueOnce(responseFor("还是不存在的画面"));
+        if (mode === "画面重试通过")
+          charge.mockResolvedValueOnce(responseFor("推开店门"));
       }
       vi.mocked(generateWritingArtifact).mockImplementationOnce(
         actual.generateWritingArtifact
@@ -4271,17 +4277,51 @@ it.each([
       expect(done.artifacts.find((a) => a.kind === "script")?.text).toBe(
         script.text
       );
-      expect(done.status).not.toBe("completed");
+      const used = calls + (mode === "画面引文失配" ? 1 : 0);
       expect(done.finalReview?.status).not.toBe("pass");
-      expect(done.budgetUsed).toBe(calls);
-      expect(charge).toHaveBeenCalledTimes(calls);
+      expect(done.budgetUsed).toBe(used);
+      expect(charge).toHaveBeenCalledTimes(used);
       const attempts = await prisma.writingAttempt.findMany({
         where: { job: { workspaceId: w.id } },
       });
-      expect(attempts).toHaveLength(6);
+      expect(attempts).toHaveLength(used);
       expect(attempts.some((a) => a.status === "SUBMITTING")).toBe(false);
       expect(attempts.some((a) => a.status === "UNKNOWN")).toBe(
         mode === "声音结果未知"
+      );
+      // A-200 没做成的检查留作提醒，不停下，接着做终审直到写完。
+      const kept = done.artifacts.find((a) => a.kind === "script")!.review!;
+      expect(kept.status).toBe("pass");
+      expect(kept.issues).toContainEqual(
+        expect.objectContaining({
+          severity: "suggestion",
+          message: expect.stringContaining(
+            mode === "声音结果未知" ? "只听台词" : "只看画面"
+          ),
+        })
+      );
+      expect(done.activeJob).toMatchObject({ action: "final_review" });
+      vi.mocked(generateWritingArtifact).mockImplementationOnce(
+        async (ctx) => ({
+          content: ctx.target!.content,
+          text: ctx.target!.text,
+          review: {
+            ...pass(ctx.target!.contentHash, ctx.target!.dependenciesHash),
+            readManifest: ctx.artifacts
+              .filter((a) => a.kind !== "idea")
+              .map((a) => ({
+                id: a.revisionId,
+                hash: a.contentHash,
+                scope: "full" as const,
+              })),
+          },
+        })
+      );
+      await runOneWritingJob(owner);
+      const ended = await readWritingWorkspace(owner, w.id);
+      expect(ended.status, ended.error ?? "").toBe("completed");
+      expect(ended.artifacts.find((a) => a.kind === "script")?.text).toBe(
+        script.text
       );
       return;
     }
@@ -4310,10 +4350,10 @@ it.each([
         done.artifacts.find((a) => a.kind === "skeleton")?.revisionNumber
       ).toBe(1);
     }
-    expect(charge.mock.calls[calls - 2][0][1].content).not.toContain(
+    expect(charge.mock.calls[steps.length][0][1].content).not.toContain(
       "这店我来开"
     );
-    expect(charge.mock.calls[calls - 1][0][1].content).not.toContain(
+    expect(charge.mock.calls[steps.length + 1][0][1].content).not.toContain(
       "推开店门"
     );
   }

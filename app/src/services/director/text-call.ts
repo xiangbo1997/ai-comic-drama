@@ -190,7 +190,8 @@ export async function directorText<T>(
   let primaryReason: Reason | undefined;
   let config = primary,
     failure = new DirectorTextError("provider"),
-    correction = "";
+    correction = "",
+    unreadable = "";
   let limit: CreationRetry | undefined;
   const until = Math.min(
     options.deadline ?? Infinity,
@@ -201,13 +202,16 @@ export async function directorText<T>(
   for (const attempt of [1, 2, 3]) {
     if (attempt === 2 && skipRetry) continue;
     if (attempt === 3) {
-      const backup = await alternate(options.userId, primary, until).catch(
-        () => null
-      );
-      if (!backup) break;
-      primaryReason = failure.reason;
-      config = backup;
-      limit = undefined;
+      // 判断已经有了，只是格式读不出来。只整理一次格式，不重新判断（文档 A20 第 1 条）。
+      if (!unreadable) {
+        const backup = await alternate(options.userId, primary, until).catch(
+          () => null
+        );
+        if (!backup) break;
+        primaryReason = failure.reason;
+        config = backup;
+        limit = undefined;
+      }
     }
     await options.beforeAttempt?.();
     const started = Date.now();
@@ -219,7 +223,11 @@ export async function directorText<T>(
       "正在等待文字模型 · 第 " +
         attempt +
         " 次尝试 · " +
-        (attempt === 3 ? "已换备用模型" : "主模型，未换备用")
+        (attempt < 3
+          ? "主模型，未换备用"
+          : unreadable
+            ? "正在整理格式"
+            : "已换备用模型")
     );
     const maxTokens = options.depth
       ? creationMaxTokens(config, options.depth, limit)
@@ -249,19 +257,30 @@ export async function directorText<T>(
       maxTokens,
     };
     let reject: RejectModelCall | undefined;
+    let received = "";
     try {
       const raw = await chatCompletion(
-        correction
-          ? messages[0]?.role === "system"
-            ? [
-                {
-                  role: "system",
-                  content: messages[0].content + "\n" + correction,
-                },
-                ...messages.slice(1),
-              ]
-            : [{ role: "system", content: correction }, ...messages]
-          : messages,
+        unreadable
+          ? [
+              ...messages,
+              { role: "assistant", content: unreadable },
+              {
+                role: "user",
+                content:
+                  "上面是你的判断，但格式读不出来。不改变结论，不补充新判断，只把它整理成一个完整 JSON 对象输出，不要任何其他文字。",
+              },
+            ]
+          : correction
+            ? messages[0]?.role === "system"
+              ? [
+                  {
+                    role: "system",
+                    content: messages[0].content + "\n" + correction,
+                  },
+                  ...messages.slice(1),
+                ]
+              : [{ role: "system", content: correction }, ...messages]
+            : messages,
         {
           config,
           model: config.model,
@@ -281,6 +300,7 @@ export async function directorText<T>(
         throw new DirectorTextError(
           stage === "reply" ? "empty" : "invalid_json"
         );
+      received = raw;
       const result = parse(raw);
       log.info("文字判断与回答", {
         ...trace,
@@ -322,7 +342,14 @@ export async function directorText<T>(
         failure.reason === "invalid_schema" ||
         failure.reason === "invalid_json"
       ) {
-        if (attempt === 2 && stage !== "reply") break;
+        if (attempt === 2 && stage !== "reply") {
+          if (
+            failure.reason === "invalid_json" &&
+            (stage === "goal" || stage === "intent")
+          )
+            unreadable = received.trim().slice(0, 4000);
+          if (!unreadable) break;
+        }
         correction =
           failure.reason === "invalid_json"
             ? "上次不是完整 JSON，只返回一个完整 JSON 对象。"

@@ -617,7 +617,7 @@ describe("主 Agent 对话衔接", () => {
           link: "看正文",
           href: "/screenplays/workspace?stage=script",
         });
-        expect(stopped.stopReason).toBe("正文，审核没有找到足够的原文依据");
+        expect(stopped.stopReason).toBe("正文，检查结果没说清是哪一处");
         expect(stopped.request).toEqual(card.request);
         // 作者改过稿后，旧的停下原因不再显示。
         const edited = await read({
@@ -963,7 +963,10 @@ describe("主 Agent 对话衔接", () => {
       expect(receipt.text).toContain("递给妹妹");
       expect(receipt.retryDecision).toBe(true);
       expect(receipt.text).toMatch(/^这次还没有开始写/u);
-      expect(mocks.decision).toHaveBeenCalledTimes(2);
+      // 完全读不出来时多一次整理格式（A-193）。
+      expect(mocks.decision).toHaveBeenCalledTimes(
+        failure === "not JSON" ? 3 : 2
+      );
       if (hint)
         expect(mocks.decision.mock.calls[1][0][0].content).toContain(hint);
       expect(mocks.chat).toHaveBeenCalledTimes(1);

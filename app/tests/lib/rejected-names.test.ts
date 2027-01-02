@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   activeRejections,
+  askedSwaps,
+  nameSwapRule,
   nameSwaps,
   rejectedNames,
   swapNamesDeep,
+  unwantedInWork,
 } from "@/lib/screenplay/rejected-names";
 
 describe("A-189 A-190 作者不要的名字", () => {
@@ -57,5 +60,30 @@ describe("A-189 A-190 作者不要的名字", () => {
     expect(out.a).toBe("刘" + swaps[0].to + "：走");
     expect(out.b[0]).toBe("沈" + swaps[0].to);
     expect(swaps[1].to).toMatch(/^李./u);
+  });
+});
+
+describe("A-203 已有作品里不要的名字", () => {
+  const used = ["刘桂兰推开门"];
+  it("说过不要、稿件里还有就要换，改口或自己接着用就不换", () => {
+    expect(unwantedInWork(["不要桂兰这个名称"], used)).toEqual(["桂兰"]);
+    expect(unwantedInWork(["不要桂兰这个名称"], ["周敏推开门"])).toEqual([]);
+    expect(
+      unwantedInWork(["不要桂兰这个名称", "算了，还是叫桂兰吧"], used)
+    ).toEqual([]);
+    expect(
+      unwantedInWork(["不要桂兰这个名称", "让刘桂兰先开口"], used)
+    ).toEqual([]);
+  });
+  it("作者指定了新名字就用它，简称一起换", () => {
+    expect(askedSwaps("把刘桂兰改成王秀珍")).toEqual([
+      { from: "刘桂兰", to: "王秀珍" },
+      { from: "桂兰", to: "秀珍" },
+    ]);
+  });
+  it("写进需求的新名字以后一直沿用", () => {
+    const swap = { from: "桂兰", to: "月娥" };
+    for (const seed of ["a", "b", "c"])
+      expect(nameSwaps(["桂兰"], seed, nameSwapRule(swap))).toEqual([swap]);
   });
 });

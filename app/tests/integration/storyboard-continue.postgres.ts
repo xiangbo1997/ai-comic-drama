@@ -257,7 +257,7 @@ it("采用现有正文后不再带回审核，旧按钮说明现在到哪一步�
   const before = (await p.read()).writingNotice!;
   expect(before).toMatchObject({
     request: { action: "resume" },
-    stopReason: expect.stringContaining("读演没有完成"),
+    stopReason: expect.stringContaining("的检查没做成"),
   });
   const accepted = await accept(p);
   expect(accepted.receipt?.clipQuestion).toMatchObject({ episode: 1 });

@@ -1054,54 +1054,10 @@ async function resumeMissingScriptQuotes(
   }
 }
 
-async function retryEmptyScriptSupplement(
-  project: ScriptReviewProject,
-  jobId: string
-) {
-  const { userId, state, read, send, first, current, revisionId } = project;
-  classify.mockResolvedValueOnce("");
-  expect(await runOneWritingJob(userId)).toBe(true);
-  const stopped = await state();
-  expect(stopped.jobs[0]).toMatchObject({
-    id: jobId,
-    status: "FAILED_CONTENT",
-  });
-  expect(stopped.activeJob).toBeNull();
-  expect(stopped.budgetUsed).toBe(first.budgetUsed + 1);
-  expect(stopped.artifacts.find((a) => a.kind === "script")?.review?.id).toBe(
-    current.id
-  );
-  const binding = { jobId, revisionId, reviewId: current.id };
-  expect(stopped.directorScriptSupplement).toMatchObject({
-    ...binding,
-    retry: true,
-  });
-  const notice = (await read()).writingNotice!;
-  expect(notice.request).toMatchObject({ ...binding, action: "resume" });
-  expect(notice.text).toContain("重试");
-  expect(await runOneWritingJob(userId)).toBe(false);
-  expect((await state()).budgetUsed).toBe(stopped.budgetUsed);
-  const turn = await send({
-    message: writingRequestMessages.resume,
-    writingRequest: notice.request,
-  });
-  await submitCreationTurn(userId, turn);
-  const retry = await state();
-  expect(retry.activeJob).toMatchObject({
-    action: "review",
-    artifactKind: "script",
-    scriptSupplement: true,
-    targetRevisionId: revisionId,
-  });
-  expect(retry.activeJob!.id).not.toBe(jobId);
-  expect(retry.budgetUsed).toBe(stopped.budgetUsed);
-}
-
 it.each([
   ["自动接续", "漏项"],
   ["旧会话按钮", "通过"],
   ["旧会话口语", "需修订"],
-  ["空报告手动重试", "通过"],
 ] as const)(
   "正文独立审核漏引文，%s，同版本只自动补评一次，复核结果为%s",
   async (mode, outcome) => {
@@ -1136,8 +1092,6 @@ it.each([
       running: true,
       scriptSupplement: true,
     });
-    const retry = mode === "空报告手动重试";
-    if (retry) await retryEmptyScriptSupplement(project, queued.activeJob!.id);
     const defect = outcome === "需修订";
     const calls = classify.mock.calls.length;
     classify.mockResolvedValueOnce(report(outcome));
@@ -1160,9 +1114,7 @@ it.each([
     expect(payload.artifacts).toContainEqual(
       expect.objectContaining({ id: revisionId, text })
     );
-    expect(after.budgetUsed).toBe(
-      first.budgetUsed + Number(retry) + (defect ? 1 : 3)
-    );
+    expect(after.budgetUsed).toBe(first.budgetUsed + (defect ? 1 : 3));
     const history = await prisma.writingReview.findMany({
       where: { revisionId },
       orderBy: { createdAt: "asc" },
@@ -1180,7 +1132,7 @@ it.each([
           targetRevisionId: revisionId,
         },
       })
-    ).toBe(retry ? 3 : 2);
+    ).toBe(2);
     expect(after.directorScriptSupplement).toBeUndefined();
     expect(after.finalReview).toBeFalsy();
     if (defect) {
@@ -1316,7 +1268,7 @@ async function reviseAfterScriptSupplement() {
 it.each([
   "复核矛盾与缺引文",
   "旧会话",
-  "复核缺失后手动重试",
+  "复核缺失后补查仍说不清",
   "补评发现真实问题",
 ] as const)("正文修订复审，%s，绑定前一稿修订依据与新稿全文", async (mode) => {
   const {
@@ -1335,7 +1287,7 @@ it.each([
   } = await reviseAfterScriptSupplement();
   const revisionId = revised.revisionId;
   const legacy = mode === "旧会话";
-  const retry = mode === "复核缺失后手动重试";
+  const retry = mode === "复核缺失后补查仍说不清";
   const defect = mode === "补评发现真实问题";
   const omit = legacy || mode === "复核矛盾与缺引文";
   const labels = ["前次修订与必保设定", ...(omit ? ["情绪与爽点"] : [])];
@@ -1410,12 +1362,7 @@ it.each([
     classify.mockResolvedValueOnce(contradictory);
     await runOneWritingJob(userId);
     const held = await state();
-    expect(held.activeJob).toBeNull();
-    expect(held.finalReview).toBeFalsy();
     expect(held.budgetUsed).toBe(first.budgetUsed + 1);
-    expect(held.artifacts.find((a) => a.kind === "script")?.review?.id).toBe(
-      review.id
-    );
     expect(
       await prisma.writingAttempt.findFirst({
         where: { jobId: queued.activeJob!.id },
@@ -1424,24 +1371,17 @@ it.each([
       status: "RESPONSE_SAVED",
       response: { candidateText: contradictory },
     });
-    expect(held.directorScriptSupplement).toMatchObject({
-      retry: true,
+    // A-201 补查仍说不清时不停下，原审核留作提醒，接着做终审。
+    expect(held.artifacts.find((a) => a.kind === "script")).toMatchObject({
       revisionId,
-      reviewId: review.id,
+      text: revised.text,
+      review: {
+        status: "pass",
+        summary: expect.stringContaining(review.summary),
+      },
     });
-    expect(await runOneWritingJob(userId)).toBe(false);
-    const notice = (await read()).writingNotice!;
-    expect(notice.request).toMatchObject({
-      action: "resume",
-      revisionId,
-      jobId: queued.activeJob!.id,
-    });
-    expect(notice.text).toContain("重试");
-    const turn = await send({
-      message: writingRequestMessages.resume,
-      writingRequest: notice.request,
-    });
-    await submitCreationTurn(userId, turn);
+    expect(held.activeJob).toMatchObject({ action: "final_review" });
+    return;
   }
   const calls = classify.mock.calls.length;
   classify.mockResolvedValueOnce(recheck(defect ? "有缺陷" : "通过"));
@@ -1467,9 +1407,7 @@ it.each([
   expect(payload.artifacts).toContainEqual(
     expect.objectContaining({ id: revisionId, text: revised.text })
   );
-  expect(result.budgetUsed).toBe(
-    first.budgetUsed + Number(retry) + (defect ? 1 : 3)
-  );
+  expect(result.budgetUsed).toBe(first.budgetUsed + (defect ? 1 : 3));
   expect(result.artifacts.find((a) => a.kind === "script")).toMatchObject({
     revisionId,
     text: revised.text,
@@ -1491,7 +1429,7 @@ it.each([
         targetRevisionId: revisionId,
       },
     })
-  ).toBe(retry ? 3 : 2);
+  ).toBe(2);
   if (!defect) {
     expect(await drain(userId, state)).toEqual(["final_review:plan"]);
     expect((await state()).status).toBe("completed");
@@ -1802,25 +1740,54 @@ it.each(["具体问题", "说不清"] as const)(
     const stopped = await state();
     expect(stopped.activeJob).toBeNull();
     const notice = (await read()).writingNotice!;
+    if (!concrete) {
+      // 没有具体要改的地方，意见只当提醒，一个按钮就能往下写。
+      expect(notice.title).toContain("可以接着往下走");
+      expect(notice.request).toMatchObject({ action: "resume" });
+      await send({
+        message: writingRequestMessages.resume,
+        writingRequest: notice.request,
+      });
+      expect((await state()).activeJob).toMatchObject({
+        action: "final_review",
+      });
+      return;
+    }
     expect(notice.request).toBeUndefined();
     const [primary, second] = notice.options!;
-    expect(primary.label).toBe(concrete ? "自动修好并继续" : "重新审核并继续");
+    expect(primary.label).toBe("自动修好并继续");
     expect(second.label).toBe("就用这一版，去拆分镜");
-    if (concrete) {
-      expect(notice.text).toContain("停在");
-      expect(notice.text).toContain("怎么改：转发条前先接表");
-    }
+    expect(notice.text).toContain("停在");
+    expect(notice.text).toContain("怎么改：转发条前先接表");
     await send({
       message: writingRequestMessages[primary.request!.action],
       writingRequest: primary.request,
     });
     expect((await state()).activeJob).toMatchObject({
-      action: concrete ? "revise" : "review",
+      action: "revise",
       artifactKind: "script",
       targetRevisionId: revised.revisionId,
     });
   }
 );
+
+it("A-201 补查没拿到能用的结果，意见留作提醒，自动接着做终审", async () => {
+  const { userId, read, state, revisionId, text } =
+    await startScriptReviewWithMissingQuotes(false);
+  const { activeJob, budgetUsed } = await state();
+  expect(activeJob).toMatchObject({ scriptSupplement: true });
+  classify.mockResolvedValueOnce("");
+  await runOneWritingJob(userId);
+  const next = await state();
+  expect(next.activeJob).toMatchObject({ action: "final_review", auto: true });
+  expect(next.budgetUsed).toBe(budgetUsed + 1);
+  expect(next.artifacts.find((a) => a.kind === "script")).toMatchObject({
+    revisionId,
+    text,
+    review: { status: "pass" },
+  });
+  expect((await read()).writingNotice).toMatchObject({ running: true });
+});
 
 it.each(["plan", "outline", "beats"] as const)(
   "旧版 %s 回执恢复与修订原子提交，按本轮委托继续，不重审原稿",

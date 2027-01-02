@@ -1,5 +1,6 @@
 import { boardRangeZ } from "@/lib/storyboard-edit";
 import { z } from "zod";
+import { parseLooseJSON } from "@/lib/json-repair";
 import type { getUserLLMConfig } from "@/lib/ai-config";
 import { directorText, textFailure } from "./text-call";
 const number = z
@@ -85,12 +86,7 @@ export async function judgeTurnGoal(
         { role: "user", content: JSON.stringify(context) },
       ],
       (raw) => {
-        const data = JSON.parse(
-          raw
-            .trim()
-            .replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/giu, "")
-        );
-        return goalSchema.parse(data);
+        return goalSchema.parse(parseLooseJSON(raw));
       },
       options
     );

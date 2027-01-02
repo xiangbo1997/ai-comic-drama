@@ -7,6 +7,7 @@ import {
 import { initialSerialState, runSerialTask } from "./creation-serial";
 import { serialLeaseUntil, type SerialState } from "./agents/serial-screenplay";
 import { stableHash } from "@/lib/stable-hash";
+import type { WritingSpecification } from "@/lib/screenplay/types";
 import { creationRequirementsStep } from "@/lib/screenplay/creation-requirements";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import {
@@ -328,6 +329,7 @@ export async function readCreationRun(userId: string, id?: string) {
       },
       select: {
         version: true,
+        settings: true,
         artifacts: {
           where: {
             kind: "script",
@@ -347,6 +349,21 @@ export async function readCreationRun(userId: string, id?: string) {
       (a) => a.currentRevisionId
     ).length;
     run.writingVersion = workspace.version;
+    // 集数和时长以工作区为准，在剧本页或对话里改过都能同步。
+    const spec = (
+      workspace.settings as {
+        specification?: Partial<WritingSpecification>;
+      } | null
+    )?.specification;
+    if (spec?.medium === "short_drama" && spec.episodeCount)
+      run.brief = {
+        ...run.brief,
+        episodeCount: spec.episodeCount,
+        ...(spec.targetEpisodeSeconds && {
+          seconds: spec.targetEpisodeSeconds,
+          secondsRange: spec.secondsRange,
+        }),
+      };
   }
   const serial = outputOf(task).serial;
   if (serial && run.status === "ready" && run.writingWorkspaceId) {

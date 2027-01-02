@@ -2800,7 +2800,7 @@ export async function generateReadthrough(
     // 被截断的报告已经收到，只重试这一路读演，不当作结果未知。
     if (!isTruncatedOutputError(error)) throw error;
     throw new WritingGenerationError(
-      "独立读演的报告不完整，请重试这一路。",
+      "画面或声音的检查结果不完整。",
       error.partialContent || "空回执",
       ["invalid_readthrough"]
     );
