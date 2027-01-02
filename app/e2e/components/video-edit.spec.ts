@@ -319,6 +319,21 @@ for (const width of [375, 1366]) {
       .poll(() => api.data.timeline.clips.map((item) => item.sourceOrder))
       .toEqual([1, 3, 2]);
 
+    // 选一个音效，放在现在看到的地方，再把台词做成花字。
+    await page.getByLabel("选一个音效").selectOption({ index: 1 });
+    await page.getByRole("button", { name: "放在现在看到的地方" }).click();
+    await expect(page.getByText(/^第 \d+(\.\d+)? 秒响$/)).toBeVisible();
+    await page.getByLabel(/^这句做成花字/).click();
+    await expect(page.getByLabel(/^这句做成花字/)).toBeChecked();
+    await expect
+      .poll(() => api.params)
+      .toMatchObject({
+        sfx: [{ offsetSec: 0 }],
+        emphasis: [expect.any(String)],
+      });
+    await page.getByRole("button", { name: /^去掉音效/ }).click();
+    await expect.poll(() => api.params.sfx).toEqual([]);
+
     await next.getByRole("button", { name: "导出成片" }).click();
     await expect(next).toContainText("检查过了，没发现问题");
     await next.getByRole("button", { name: "开始合成" }).click();

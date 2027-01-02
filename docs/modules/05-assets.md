@@ -178,3 +178,7 @@ flowchart LR
 ## 代码
 
 `services/assets/`、`lib/assets/`、`components/assets/`。细节设计见 [统一资产库首版实现](../motion-comic/asset-library-implementation-2026-12-04.md)。
+
+## 清单和原文出处
+
+素材页“更多”里的“清单和原文出处”（地址带 `tool=list`）列出这一集每样东西出自哪一句、怎么处理，可以改处理方式、手动补充、重新找一遍。原来在分镜页，现在分镜页只留链接。标题下面显示剧本现在的画风，并能换出图模型，换了要重新报价。

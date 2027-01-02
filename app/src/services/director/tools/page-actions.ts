@@ -317,6 +317,9 @@ export const editActionInputs = {
           "dreampurple",
         ])
         .optional(),
+      sound: text.max(40).optional(),
+      soundAt: seconds.optional(),
+      bigWords: z.boolean().optional(),
       moveTo: z.number().int().min(1).max(500).optional(),
       copy: z.boolean().optional(),
       remove: z.boolean().optional(),
@@ -355,6 +358,8 @@ export const editActionInputs = {
       episode: episode.optional(),
       quality: z.enum(["1080p", "720p", "480p"]).optional(),
       subtitles: z.boolean().optional(),
+      audio: z.boolean().optional(),
+      format: z.enum(["mp4", "webm"]).optional(),
       anyway: z.boolean().optional(),
     })
     .strict(),
@@ -392,7 +397,17 @@ export const editActionInputs = {
         "draft",
         "delivery",
         "exports",
+        "data",
       ]),
+    })
+    .strict(),
+};
+
+export const modelActionInputs = {
+  choose_model: z
+    .object({
+      kind: z.enum(["text", "image", "video"]),
+      model: text.max(80).optional(),
     })
     .strict(),
 };
