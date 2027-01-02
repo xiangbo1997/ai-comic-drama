@@ -308,7 +308,11 @@ export async function saveFilmStyle(
     const saved = (row.generationParams ?? {}) as Record<string, unknown>;
     const current = (normalizeGenerationParams(saved) ??
       {}) as GenerationParams;
-    const next = normalizeGenerationParams(change(current)) ?? {};
+    const asked = change(current);
+    const next = normalizeGenerationParams(asked) ?? {};
+    // 清空的项规整以后就没有了，要从存着的里面拿掉，不然去不掉。
+    for (const key of Object.keys(asked))
+      if (!Object.hasOwn(next, key)) delete saved[key];
     await tx.project.update({
       where: { id: projectId },
       data: {

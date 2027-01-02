@@ -258,7 +258,7 @@ it("分镜页的设置、锁镜、检查、退回和下载，Agent 用的是同�
     clipSeconds: 11,
     maxSeconds: 40,
   });
-  expect(settings.text).toContain("每段最长：11 秒");
+  expect(settings.text).toContain("每段视频最长：11 秒");
   expect(settings.text).toContain("现在的镜头没有动");
   expect((await current()).document.options).toMatchObject({
     aspect: "16:9",

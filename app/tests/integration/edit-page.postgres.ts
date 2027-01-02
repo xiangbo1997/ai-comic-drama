@@ -271,3 +271,98 @@ it("对话里报播放数据，记到那一集，没给数字时只看以前的"
   );
   expect((await params()).performanceReviews).toHaveLength(1);
 });
+
+it("说声音就加音效，像的有几个先问，花字和音效都去得掉", async () => {
+  const { say, params } = await setup();
+  const many = await say("edit_clip", { clip: 1, sound: "玻璃" });
+  expect(many.text).toContain("要哪一个");
+  expect(many.suggestions!.length).toBeGreaterThan(1);
+  const name = many.suggestions![0].label;
+  const one = await say("edit_clip", {
+    clip: 1,
+    sound: name,
+    soundAt: 2,
+    bigWords: true,
+  });
+  expect(one.text).toContain(`第 2 秒加上“${name}”`);
+  expect(one.text).toContain("台词做成花字");
+  expect(await params()).toMatchObject({
+    sfx: [{ sceneId: "scene-1", offsetSec: 2 }],
+    emphasis: ["scene-1"],
+  });
+  await say("edit_clip", { clip: 1, sound: name, soundAt: 4 });
+  await expect(
+    say("edit_clip", { clip: 1, sound: name, soundAt: 5 })
+  ).rejects.toThrow("已经有 2 个音效");
+  await expect(
+    say("edit_clip", { clip: 1, sound: name, soundAt: 9 })
+  ).rejects.toThrow("只有 8.0 秒");
+  expect((await say("edit_clip", { clip: 1, sound: "恐龙叫" })).text).toContain(
+    "没有“恐龙叫”"
+  );
+  await say("edit_clip", { clip: 1, sound: "none", bigWords: false });
+  expect((await params()).sfx ?? []).toEqual([]);
+  expect((await params()).emphasis ?? []).toEqual([]);
+});
+
+it("导出能说不要声音、换格式", async () => {
+  const { say } = await setup();
+  exported.mockResolvedValue(NextResponse.json({ taskId: "t2" }));
+  const answer = await say("export_film", { audio: false, format: "webm" });
+  expect(answer.text).toContain("WebM 格式，不带声音");
+  expect(await exported.mock.calls.at(-1)![2]()).toMatchObject({
+    includeAudio: false,
+    format: "webm",
+  });
+});
+
+it("说模型名字就换默认模型，说不清先问，没配置的不换", async () => {
+  const { userId, say } = await setup();
+  const provider = (slug: string, name: string) =>
+    prisma.aIProvider.create({
+      data: {
+        slug: `${slug}-${randomUUID()}`,
+        name,
+        category: "VIDEO",
+        baseUrl: "https://example.test",
+        apiProtocol: "openai",
+        models: [],
+      },
+    });
+  const own = async (slug: string, name: string, isDefault: boolean) =>
+    prisma.userAIConfig.create({
+      data: {
+        userId,
+        providerId: (await provider(slug, name)).id,
+        apiKey: "x",
+        apiKeyIv: "x",
+        selectedModel: `${slug}-1`,
+        testStatus: "SUCCESS",
+        isEnabled: true,
+        isDefault,
+      },
+    });
+  const first = await own("kling", "可灵", true);
+  const second = await own("muse", "Muse", false);
+  const defaults = async () =>
+    (
+      await prisma.userAIConfig.findMany({
+        where: { userId, isDefault: true },
+        select: { id: true },
+      })
+    ).map(({ id }) => id);
+  expect((await say("choose_model", { kind: "video" })).text).toContain(
+    "现在默认用 可灵"
+  );
+  expect(
+    (await say("choose_model", { kind: "video", model: "Luma" })).text
+  ).toContain("没有换");
+  expect(await defaults()).toEqual([first.id]);
+  expect(
+    (await say("choose_model", { kind: "video", model: "muse" })).text
+  ).toContain("换成 Muse");
+  expect(await defaults()).toEqual([second.id]);
+  expect((await say("choose_model", { kind: "image" })).text).toContain(
+    "还没有测试通过的出图模型"
+  );
+});

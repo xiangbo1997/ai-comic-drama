@@ -8,7 +8,6 @@ import { categoryIcons, categoryLabels } from "./components/types";
 import { ProviderCard } from "./components/ProviderCard";
 import { ConfigDialog } from "./components/ConfigDialog";
 import { ModelMetrics } from "@/components/ai-models/model-metrics";
-import { PreferenceSettings } from "./components/PreferenceSettings";
 import { CustomProviderDialog } from "./components/CustomProviderDialog";
 import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/ui/query-state";
@@ -79,18 +78,8 @@ export default function AIModelsPage() {
     },
   });
 
-  const { data: preferenceData } = useQuery({
-    queryKey: ["ai-preferences"],
-    queryFn: async () => {
-      const res = await fetch("/api/ai-models/preferences");
-      if (!res.ok) throw new Error("获取偏好失败");
-      return res.json();
-    },
-  });
-
   const providers = providersData?.categories?.[activeCategory] || [];
   const configs = configsData?.configs || [];
-  const preference = preferenceData?.preference;
 
   const getConfigForProvider = (providerId: string) => {
     return configs.find((c: UserConfig) => c.providerId === providerId);
@@ -275,17 +264,6 @@ export default function AIModelsPage() {
 
       {["IMAGE", "VIDEO", "TTS"].includes(activeCategory) && (
         <ModelMetrics key={activeCategory} category={activeCategory} />
-      )}
-
-      {activeCategory === "IMAGE" && preference && (
-        <details className="bg-card mt-6 rounded-xl px-4 pb-4 sm:px-5">
-          <summary className="min-h-12 cursor-pointer pt-3 font-medium">
-            更多设置
-          </summary>
-          <div className="mt-3">
-            <PreferenceSettings preference={preference} />
-          </div>
-        </details>
       )}
 
       {configDialogOpen && selectedProvider && (
