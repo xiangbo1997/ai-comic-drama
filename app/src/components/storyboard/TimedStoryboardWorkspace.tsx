@@ -23,6 +23,7 @@ import {
   downloadableTimedDocument,
   portableTimedDocument,
 } from "@/lib/timed-storyboard-file";
+import { clipWithin, type VideoClipLimit } from "@/lib/segment-planning";
 import type { ScreenplayStoryboardReferences } from "@/services/screenplay/storyboard-references";
 import {
   detectStoryboardFormat,
@@ -42,6 +43,7 @@ import { StoryboardOptions } from "./StoryboardOptions";
 import { StoryboardEpisodes } from "./StoryboardEpisodes";
 import {
   applyShotEdits,
+  resegmentBoard,
   everySceneLocked,
   keepLockedScenes,
   inspectStoryboardTiming,
@@ -89,6 +91,7 @@ type Workspace = {
   version: number;
   document: TimedDocument;
   references?: ScreenplayStoryboardReferences;
+  videoLimit?: VideoClipLimit;
   /** 剧本里现在定的画风、画幅和每集时长。 */
   work?: { style: string } & Partial<
     Pick<TimedOptions, "aspect" | "minSec" | "maxSec">
@@ -231,6 +234,12 @@ function BoardEditor({
   const queryClient = useQueryClient();
   const [current, setCurrent] = useState(initial.document);
   const [version, setVersion] = useState(initial.version);
+  const [videoLimit, setVideoLimit] = useState(initial.videoLimit);
+  // 当场换了视频模型，能拍几秒跟着变，其余内容不重读，免得盖掉没保存的修改。
+  const readVideoLimit = async () => {
+    const next = (await (await request(endpoint)).json()) as Workspace;
+    setVideoLimit(next.videoLimit);
+  };
   const [picked, pick] = useState<string[]>([]);
   const [directorOpen, openDirector] = useState(false);
   const lastPicked = useRef<string[]>([]);
@@ -372,6 +381,21 @@ function BoardEditor({
   );
   const episode = parsed.episodes.find((item) => item.id === selected);
   const seedance = current.options.skill === "seedance_15";
+  // 作者选的秒数以现在的视频模型能拍的为上限。换了模型，已拆好的分镜要提醒再分段。
+  const clipSec = clipWithin(videoLimit, current.options.clipSec);
+  const longestSec = Math.max(
+    0,
+    ...(board?.scenes ?? []).flatMap(({ segments }) =>
+      segments.map((s) => (s.endMs - s.startMs) / 1000)
+    )
+  );
+  const overLimit = !!videoLimit && longestSec > videoLimit.maxSec;
+  const canResegment =
+    !!board &&
+    !readOnly &&
+    board.options.skill !== "seedance_15" &&
+    !seedance &&
+    (overLimit || board.options.clipSec !== clipSec);
   // 有原文就交给导演按场拆镜，在后台做。分镜表没有原文，只能逐镜细化。
   const episodeDirector =
     current.mode !== "table" || Boolean(current.screenplay);
@@ -563,6 +587,15 @@ function BoardEditor({
       element?.focus({ preventScroll: true });
     });
   };
+  const resegment = async () => {
+    if (!board) return;
+    const next = resegmentBoard(board, clipSec);
+    const count = next.scenes.flatMap((scene) => scene.segments).length;
+    await store(
+      { ...withBoards([next]), options: { ...current.options, clipSec } },
+      `按每段最长 ${clipSec} 秒重新分成了 ${count} 段，镜头内容没有动。已经导入视频页的片段不会跟着变。`
+    );
+  };
   const generate = async (all: boolean) => {
     if (hasOpenEdit) throw new Error("请先保存或取消正在改的镜头。");
     const options = checkedOptions(current.options);
@@ -574,7 +607,7 @@ function BoardEditor({
       throw new Error("每一场都有锁定的镜头，解锁后才能重排。");
     const generated = targets.map((entry) =>
       keepLockedScenes(
-        buildTimedEpisode(entry, options),
+        buildTimedEpisode(entry, seedance ? options : { ...options, clipSec }),
         current.boards.find(({ episodeId }) => episodeId === entry.id)
       )
     );
@@ -902,7 +935,8 @@ function BoardEditor({
     issues.length +
     cutIssues.length +
     conflicts.length +
-    (durationWarning ? 1 : 0);
+    (durationWarning ? 1 : 0) +
+    (canResegment && overLimit ? 1 : 0);
   const episodeTitle = board?.title || episode?.title || "";
   const workTitle =
     filename.replace(/\.[^.]+$/, "") ||
@@ -1436,6 +1470,7 @@ function BoardEditor({
         <section aria-label="怎么拆" className={`${panel} space-y-3 text-sm`}>
           <StoryboardBasics
             options={current.options}
+            videoLimit={videoLimit}
             disabled={busy}
             onChange={setOptions}
           />
@@ -1443,7 +1478,11 @@ function BoardEditor({
             <span className="inline-flex items-center gap-2">
               文字模型 {directorModel}
             </span>
-            <DefaultModel category="VIDEO" disabled={busy} />
+            <DefaultModel
+              category="VIDEO"
+              disabled={busy}
+              onChanged={() => void handle(readVideoLimit, "video-limit")}
+            />
             <button
               type="button"
               className="min-h-9 underline underline-offset-4"
@@ -1552,6 +1591,7 @@ function BoardEditor({
               )}
               <StoryboardOptions
                 options={current.options}
+                videoLimit={videoLimit}
                 basics={!choosing}
                 onChange={setOptions}
               />
@@ -1597,9 +1637,28 @@ function BoardEditor({
               </p>
               <StoryboardBasics
                 options={current.options}
+                videoLimit={videoLimit}
                 disabled={busy || running}
                 onChange={setOptions}
               />
+              {canResegment && (
+                <div className="space-y-2 rounded border p-3 text-sm">
+                  <p>
+                    {overLimit
+                      ? `这一集有一段 ${longestSec} 秒，现在的视频模型 ${videoLimit!.model} 一次最多拍 ${videoLimit!.maxSec} 秒。`
+                      : `这一集是按每段最长 ${board.options.clipSec} 秒分的。`}
+                    重新分段只改哪几镜放在一段，镜头内容和你改过的字都不动，也不花积分。
+                  </p>
+                  <button
+                    type="button"
+                    className={`${button} min-h-11`}
+                    disabled={hasOpenEdit || sourceChanged}
+                    onClick={() => void handle(resegment, "resegment")}
+                  >
+                    按每段最长 {clipSec} 秒重新分段
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <span>文字模型</span>
                 {directorModel}
@@ -2040,6 +2099,22 @@ function BoardEditor({
                   className="mt-3 max-h-72 space-y-2 overflow-y-auto"
                   aria-label="要看一眼的地方"
                 >
+                  {canResegment && overLimit && (
+                    <li>
+                      <p>
+                        有一段 {longestSec} 秒，现在的视频模型{" "}
+                        {videoLimit!.model} 一次最多拍 {videoLimit!.maxSec}{" "}
+                        秒，要重新分段。
+                      </p>
+                      <button
+                        type="button"
+                        className="text-primary mt-1 underline"
+                        onClick={() => openTool("redo")}
+                      >
+                        去重新分段
+                      </button>
+                    </li>
+                  )}
                   {durationWarning && (
                     <li>
                       <p>{durationWarning}</p>

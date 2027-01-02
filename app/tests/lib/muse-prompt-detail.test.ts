@@ -118,25 +118,25 @@ function legacy(card: VideoBoardCard, shootingUnit: boolean): VideoBoardCard {
 describe("Muse 提示词补回导演细节", () => {
   it("单段拍摄写入运镜、听者视线、道具归属和动作声", () => {
     const { prompt, generationPlan } = unit(hospital(0));
-    expect(generationPlan?.promptVersion).toBe(4);
+    expect(generationPlan?.promptVersion).toBe(5);
     expect(museGenerationPlanSchema.parse(generationPlan)).toEqual(
       generationPlan
     );
     for (const text of [
       "沿缴费单方向缓慢前推",
-      "王建国看着缴费单",
+      "王建国在画右看着缴费单",
       "孙丽在画右看着王秀兰",
       "住院缴费通知单，王秀兰右手持有，兄妹之间，递出未交",
       "王建国、孙丽、刘桂芬闭口",
       "没有配乐和字幕",
-      "王秀兰是 @王秀兰 里的人",
-      "场景是 @医院病房 里的医院病房",
+      "王秀兰（@王秀兰）、王建国（@王建国）、孙丽（@孙丽）",
+      "医院病房（@医院病房）",
       "王秀兰用普通话说：“哥，妈手术费三万，你去交吧。”，口型同步",
     ])
       expect(prompt).toContain(text);
     expect(prompt).not.toContain("同一机位");
     expect(prompt.split("哥，妈手术费三万，你去交吧。")).toHaveLength(2);
-    expect(prompt.length).toBeLessThanOrEqual(400);
+    expect(prompt.length).toBeLessThanOrEqual(600);
   });
 
   it("三镜均带运镜，听者各有视线，画外人物没有反应", () => {
@@ -192,7 +192,7 @@ describe("Muse 提示词补回导演细节", () => {
   it("补充细节放不下时略去，不会让原来能提交的镜头超限", () => {
     const card = hospital(0);
     first(card).continuityPlan!.action += "，" + "她把手停住".repeat(20);
-    first(card).movement = "沿走廊方向" + "慢慢".repeat(40) + "前推";
+    first(card).movement = "沿走廊方向" + "慢慢".repeat(150) + "前推";
     const old = legacy(card, true);
     const now = unit(card);
     expect(old.prompt.length).toBeLessThanOrEqual(400);
@@ -200,7 +200,7 @@ describe("Muse 提示词补回导演细节", () => {
     expect(now.prompt).toContain("哥，妈手术费三万，你去交吧。");
     expect(
       compileVideoBoardCardPrompt(now, "muse2api").submissionPrompt.length
-    ).toBeLessThanOrEqual(400);
+    ).toBeLessThanOrEqual(600);
   });
 
   it("旧卡逐字沿用原写法，补字段和复算不会自动升级", () => {
@@ -236,15 +236,15 @@ describe("Muse 提示词补回导演细节", () => {
     expect(
       museRepairSubmission(card, "muse2api", submissionPrompt, short)
     ).toBe(submissionPrompt + "\n" + short);
-    const guidance = "修".repeat(400 - submissionPrompt.length);
+    const guidance = "修".repeat(600 - submissionPrompt.length);
     const repaired = museRepairSubmission(
       card,
       "muse2api",
       submissionPrompt,
       guidance
     );
-    expect(repaired.length).toBeLessThanOrEqual(400);
-    expect(repaired).toContain("王秀兰是 @Image2 里的人");
+    expect(repaired.length).toBeLessThanOrEqual(600);
+    expect(repaired).toContain("王秀兰（@Image2 ）");
     expect(repaired).not.toContain("现场声有");
     expect(repaired.endsWith(guidance)).toBe(true);
     expect(

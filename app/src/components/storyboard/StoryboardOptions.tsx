@@ -1,5 +1,6 @@
 "use client";
 
+import type { VideoClipLimit } from "@/lib/segment-planning";
 import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
 import { StoryboardBasics } from "./StoryboardBasics";
 import {
@@ -12,15 +13,23 @@ export function StoryboardOptions({
   options,
   basics = true,
   onChange,
+  videoLimit,
 }: {
   options: TimedOptions;
+  videoLimit?: VideoClipLimit;
   /** 常用的三样已经在页面上时，这里不再放一遍。 */
   basics?: boolean;
   onChange: (patch: Partial<TimedOptions>) => void;
 }) {
   return (
     <div className="space-y-3 border-t pt-3 text-sm">
-      {basics && <StoryboardBasics options={options} onChange={onChange} />}
+      {basics && (
+        <StoryboardBasics
+          options={options}
+          videoLimit={videoLimit}
+          onChange={onChange}
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label>
           拍法
@@ -148,7 +157,7 @@ export function StoryboardOptions({
         )}
       </div>
       <p className="text-muted-foreground text-xs">
-        台词和内心独白始终用原文。每段不超过所选秒数，视频模型能拍多长以实际通道为准。
+        台词和内心独白始终用原文。
       </p>
     </div>
   );

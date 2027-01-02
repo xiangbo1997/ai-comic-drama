@@ -76,6 +76,64 @@ export const additionalTimedSkills = {
     direction: WRITING_TECHNIQUES.commerce_story.review,
   },
 };
+/** 没有单独设计运镜或灯光时写入镜头的值。 */
+export const FIXED_CAMERA = "static";
+export const BASE_LIGHT = "沿用场景基础光";
+const ASPECT_RULES = {
+  "9:16": "竖屏，人物居中偏上，下方给字幕留空",
+  "16:9": "横屏，看得清人物之间的位置",
+  "1:1": "方形画面，人物居中，下方给字幕留空",
+};
+const ROUTE_RULES = {
+  standard: "普通剧情，按事件推进切镜。",
+  family_business:
+    "家庭经营，对话关系和权责道具要看清，谁当家、钱和单据在谁手里用画面交代。",
+  cinematic: "电影叙事，多用环境、反应和停顿说事，长镜可以多留。",
+};
+const RHYTHM_RULES = {
+  standard:
+    "标准，每分钟约 15–25 镜，对白之间留自然停顿，pauseMs 一般 300–600。",
+  quick:
+    "紧凑，每分钟约 22–32 镜，动作和对白尽量同时进行，pauseMs 一般不超过 300，不删台词和必要反应。",
+  hold: "留白，每分钟约 8–14 镜，关键反应和空镜停久一点，pauseMs 一般 700–1500，不加新剧情。",
+};
+/** 分镜设置写给导演的要求。分镜页和创作 Agent 用同一份。 */
+export function directorSettingsText(
+  options: Pick<
+    TimedOptions,
+    | "route"
+    | "rhythm"
+    | "dynamic"
+    | "camera"
+    | "lighting"
+    | "additional"
+    | "aspect"
+    | "clipSec"
+  >
+) {
+  return [
+    "【作者选的分镜设置】",
+    `画幅：${ASPECT_RULES[options.aspect]}。`,
+    `每段视频最长 ${options.clipSec} 秒。这是一次生成的整段视频，不是一个镜头，里面连着放几镜。同一场戏的相邻镜头动作、视线和声音要接得上，不为了拆而拆。`,
+    `故事类型：${ROUTE_RULES[options.route]}`,
+    `节奏：${RHYTHM_RULES[options.rhythm]}`,
+    options.dynamic
+      ? "加强动作：动作写出起势、接触和结果，幅度明显，走动和交接用跟拍或换机位表现，不加新动作。"
+      : "",
+    options.camera
+      ? "设计运镜：按动作和情绪给每镜写具体运镜，不需要动时写固定。"
+      : "仅固定机位，画面描述也不得加运镜。",
+    options.lighting
+      ? "补充灯光：写明主光从哪来、落在谁身上和明暗关系，同一场戏前后一致。"
+      : "使用场景基础光，不变光，画面描述也不补充变光。",
+    ...options.additional.map(
+      (key) =>
+        `${additionalTimedSkills[key].label}：${additionalTimedSkills[key].direction}`
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 export const timedClipDurations = clipLimits;
 const timedOptionsObject = z.object({
   skill: z.enum([
@@ -931,7 +989,7 @@ export function buildTimedEpisode(
               ? "tracking"
               : "static"
             : "static",
-        lighting: options.lighting ? DRAFT_NOTES.light : "沿用场景基础光",
+        lighting: options.lighting ? DRAFT_NOTES.light : BASE_LIGHT,
         ...(spoken
           ? {
               speaker: line.speaker,

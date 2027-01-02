@@ -54,6 +54,9 @@ export function clipText(prompt: string) {
   };
 }
 
+const shotText = (shot?: Shot) =>
+  shot ? [shot.head, ...shot.body].join("\n") : "";
+
 /** 句子里提到谁，那一镜就参考谁的图。 */
 export function syncShots(card: VideoBoardCard): VideoBoardCard["direction"] {
   const shots = card.direction?.shots;
@@ -77,7 +80,8 @@ export function syncShots(card: VideoBoardCard): VideoBoardCard["direction"] {
     shots: shots.map((shot, index) => {
       const now = [
         ...(index ? [] : before),
-        ...mentioned(parsed.shots[index]?.body.join("\n") ?? ""),
+        // 一次拍几镜时，镜头标题和内容写在同一行。
+        ...mentioned(shotText(parsed.shots[index])),
       ].filter((id) => !shot.referenceIds?.includes(id));
       return now.length
         ? {

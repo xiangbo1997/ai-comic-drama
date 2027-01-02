@@ -1,11 +1,9 @@
 "use client";
 
+import type { VideoClipLimit } from "@/lib/segment-planning";
+import { ClipSecondsField } from "./ClipSecondsField";
 import { WRITING_INPUT as input } from "@/components/screenplay/writing-api";
-import {
-  ASPECT_LABELS,
-  timedClipDurations,
-  type TimedOptions,
-} from "@/lib/timed-storyboard";
+import { ASPECT_LABELS, type TimedOptions } from "@/lib/timed-storyboard";
 
 export const RHYTHMS = {
   standard: "标准",
@@ -16,10 +14,12 @@ export const RHYTHMS = {
 /** 每次拆分镜前都要看的三样。别的设置在“更多”的分镜设置里。 */
 export function StoryboardBasics({
   options,
+  videoLimit,
   disabled,
   onChange,
 }: {
   options: TimedOptions;
+  videoLimit?: VideoClipLimit;
   disabled?: boolean;
   onChange: (patch: Partial<TimedOptions>) => void;
 }) {
@@ -28,25 +28,12 @@ export function StoryboardBasics({
       disabled={disabled}
       className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3"
     >
-      <label>
-        每段视频最长几秒
-        <select
-          className={input}
-          value={options.clipSec}
-          disabled={options.skill === "seedance_15"}
-          onChange={(event) =>
-            onChange({
-              clipSec: Number(event.target.value) as TimedOptions["clipSec"],
-            })
-          }
-        >
-          {timedClipDurations.map((key) => (
-            <option key={key} value={key}>
-              {key} 秒
-            </option>
-          ))}
-        </select>
-      </label>
+      <ClipSecondsField
+        value={options.clipSec}
+        limit={videoLimit}
+        disabled={options.skill === "seedance_15"}
+        onChange={(clipSec) => onChange({ clipSec })}
+      />
       <label>
         节奏
         <select

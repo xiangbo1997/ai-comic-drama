@@ -33,6 +33,9 @@ import {
 import {
   beatDurationMs,
   assertTimedCues,
+  BASE_LIGHT,
+  directorSettingsText,
+  FIXED_CAMERA,
   buildTimedEpisode,
   timedSpeechDelivery,
   storyboardSource,
@@ -809,7 +812,7 @@ ${DIRECTOR_CRAFT_RULES}
 ${
   beats
     ? `${selected.instructions}
-${document.options.camera ? "" : "仅固定机位，不要运镜。"}${document.options.lighting ? "" : "使用场景基础光，不变光。"}`
+${directorSettingsText(document.options)}`
     : selected.direction
 }
 ${screenStyle(style)} anchor 只记空间、光线和连戏状态，不另定画风。sound 只写环境与动作音效，不抄对白，不写配乐。对白及说话人由服务端按原稿提供。
@@ -822,7 +825,7 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
       : "\n逐镜填写有依据的 stateBefore、stateAfter，包括地点固定锚点 anchorId、人物实地位置 position、画面侧 screenSide、姿态视线、手别和道具。共持同一件道具用 holders，接触不等于交接。相同空间的连续拍摄沿用 continuityGroupId，换轴或重置说明原因。别名与正式姓名指同一人，出镜表用档案姓名。无依据的状态可缺省，禁止编造身份、资产编号或外观。") +
     (protocol.version === 4 ? "\n" + STAGING_RULES : "") +
     (protocol.version === 4
-      ? "\n默认每分钟 15–25 镜，明确要求舒缓才按每分钟 8–12 镜。一镜一个动作和机位，以约 10 秒 2–4 镜为参考，连续表演最长 20 秒。优先换机位，起始状态重述持物人。按 sceneIntent 的情绪和验收方式选择切点。covers 写本镜能让观众看清的 visible 序号数组，从 1 开始，无对应项写 []。全场必须覆盖每一项。意图仅供判断，不要把意图或说明写入可拍动作。"
+      ? "\n每分钟几镜按作者选的节奏。一镜一个动作和机位，以约 10 秒 2–4 镜为参考，连续表演最长 20 秒。优先换机位，起始状态重述持物人。按 sceneIntent 的情绪和验收方式选择切点。covers 写本镜能让观众看清的 visible 序号数组，从 1 开始，无对应项写 []。全场必须覆盖每一项。意图仅供判断，不要把意图或说明写入可拍动作。"
       : "") +
     (protocol.version === 3 || protocol.version === 4
       ? "\n每镜在 direction.lens 写有依据的焦距（含 mm），direction.composition 写前后景与构图，direction.audioMode 写 native（原生）或 post_dub（后配）。stateBefore 和 stateAfter 的 continuityVersion 固定为 2。逐人写 leftHand、rightHand，按演员自身左右描述手势和持物，明确空手可写空数组，未知留空待核。画外物件记录归属与位置。切换构图不改变实际站位，换轴写 axisChangeReason 和新投影。缺少摄影或手部依据时禁止猜测。"
@@ -1106,7 +1109,15 @@ ${beats ? "先读整场 sceneSource，在场的 purpose 定下观众必须看懂
         purpose ??= checked.purpose;
         continuity ??= { anchor: checked.anchor, axis: checked.axis };
         coverage.push(...checked.coverage);
-        shots.push(...checked.shots);
+        // 关掉运镜或灯光设计时由程序统一，不只靠文字要求。
+        shots.push(
+          ...checked.shots.map((shot) => ({
+            ...shot,
+            ...(beats && !document.options.camera && { camera: FIXED_CAMERA }),
+            ...(beats &&
+              !document.options.lighting && { lighting: BASE_LIGHT }),
+          }))
+        );
         count += checked.shots.length;
         previousShot = shots.at(-1)!;
         cursor = previousShot.endMs;

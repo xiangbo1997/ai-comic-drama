@@ -1,4 +1,4 @@
-import { directorEdit } from "@/lib/director-edit";
+import { directorEdit, takeSubtitleCues } from "@/lib/director-edit";
 import type { Prisma } from "@prisma/client";
 import { authorizedMachineReview } from "./director-automation";
 import { replaceQualityClip, type QualityReview } from "@/lib/video-quality";
@@ -264,6 +264,7 @@ export async function adoptVideoBoardResult(
               // 供应商未必逐字照念，台词先作为可改的字幕带入，不当成已核实的对白。
               ...(subtitleText && { subtitleText }),
             }),
+        subtitleCues: takeSubtitleCues(result.snapshot.card),
         hasEmbeddedAudio:
           probe.streams?.some((s) => s.codec_type === "audio") ?? false,
       });

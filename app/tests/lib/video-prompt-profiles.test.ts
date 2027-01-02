@@ -26,13 +26,16 @@ describe("按视频通道翻译提示词", () => {
     );
     for (const { submissionPrompt } of [muse, seedance, frame])
       expect(submissionPrompt.split(line)).toHaveLength(2);
-    expect(muse.submissionPrompt).toContain("兰是 @Image2 里的人");
+    expect(muse.submissionPrompt).toContain("兰（@Image2 ）");
 
     expect(seedance.compilerVersion).toBe("video-board-seedance-v1");
     expect(seedance.submissionPrompt).toMatch(
       /^参考图：\[图1\] 是兰，保持长相、发型和服装；\[图2\] 是场景room/u
     );
-    expect(seedance.submissionPrompt).toContain("0–4.2秒：近景");
+    expect(seedance.submissionPrompt).toMatch(
+      /【镜头序列】\n镜头 1（约 5 秒）：近景/u
+    );
+    expect(seedance.submissionPrompt).toContain("兰（[图1]）");
     expect(seedance.submissionPrompt).not.toMatch(/@|用途/u);
 
     expect(frame.compilerVersion).toBe("video-board-frame-v1");

@@ -5,7 +5,7 @@ import {
 import type { VideoBoardCard } from "./video-board";
 import type { compileVideoBoardCardPrompt } from "./video-board-shot-mentions";
 import { MUSE_MAX_SECONDS } from "./muse2api-settings";
-import { museShotLines } from "./muse-task-planner";
+import { museShotLines, museUnitMaxSeconds } from "./muse-task-planner";
 
 type Compiled = ReturnType<typeof compileVideoBoardCardPrompt>;
 // 报价时冻结独立来源。旧任务无此字段，继续使用原编译器复算。
@@ -44,7 +44,8 @@ export function compilePilotExecution(
   if (card.promptEdited)
     return { result, seconds, submissionPrompt: compiled.submissionPrompt };
   if (card.generationPlan?.shootingUnit) {
-    if (seconds > 10) throw Error("表演需要拆分后才能拍摄");
+    if (seconds > museUnitMaxSeconds(card))
+      throw Error("表演需要拆分后才能拍摄");
     return { result, seconds, submissionPrompt: compiled.submissionPrompt };
   }
   const slots = compiled.referenceManifest

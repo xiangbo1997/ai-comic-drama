@@ -143,7 +143,7 @@ describe("时间分镜导演实际请求", () => {
     expect(response.status, JSON.stringify(result)).toBe(200);
     const system = stub.complete.mock.calls[0][0][0].content;
     expect(system).toContain("仅固定机位，画面描述也不得加运镜");
-    expect(system).toContain("仅使用场景基础光，画面描述也不得补充变光");
+    expect(system).toContain("使用场景基础光，不变光，画面描述也不补充变光");
     expect(result.board.scenes[0].segments[0].shots[1]).toMatchObject({
       camera: "static",
       lighting: "沿用场景基础光",

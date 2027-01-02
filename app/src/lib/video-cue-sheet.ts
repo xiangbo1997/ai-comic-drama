@@ -5,6 +5,7 @@ import {
 } from "./video-edit";
 import {
   allocateSubtitleWindows,
+  type SubtitleWindow,
   buildSubtitleSourceText,
   splitSubtitleSegments,
 } from "./subtitle-segments";
@@ -55,6 +56,7 @@ type RenderScene = {
   dialogue?: string | null;
   subtitleText?: string;
   audioUrl?: string | null;
+  subtitleWindows?: SubtitleWindow[];
   speechStartSec?: number;
   card?: { kind: string } | null;
   videoTrim?: { startMs: number; endMs: number; hasEmbeddedAudio: boolean };
@@ -89,12 +91,13 @@ export function buildRenderPlan(scenes: RenderScene[], timing: Timing) {
     const offset = voice === undefined ? 0 : (scene.speechStartSec ?? 0);
     if (!scene.card) {
       const segments = splitSubtitleSegments(buildSubtitleSourceText(scene));
-      for (const win of allocateSubtitleWindows(
-        segments,
-        span - offset,
-        voice,
-        timing.secondOnsets[i]
-      )) {
+      for (const win of (voice === undefined && scene.subtitleWindows) ||
+        allocateSubtitleWindows(
+          segments,
+          span - offset,
+          voice,
+          timing.secondOnsets[i]
+        )) {
         const startMs = ms(start + offset + win.start),
           endMs = ms(start + offset + win.end);
         if (endMs > startMs) captions.push({ startMs, endMs, text: win.text });

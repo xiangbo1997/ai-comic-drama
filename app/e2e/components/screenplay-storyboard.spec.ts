@@ -5,7 +5,12 @@ import {
   storyboardDirectorInput,
 } from "@/services/timed-storyboard-director";
 import { expect, test, type Page } from "@playwright/test";
-import { emptyTimedDocument, type TimedDocument } from "@/lib/timed-storyboard";
+import {
+  buildTimedEpisode,
+  emptyTimedDocument,
+  storyboardSource,
+  type TimedDocument,
+} from "@/lib/timed-storyboard";
 
 const firstTitle = "第1集 你的房间，已经租出去了，钥匙已经交到新租客手里";
 const first = `${firstTitle}\n1-1 老店\n△她拿起钥匙。\n林秀兰：开门。`;
@@ -268,6 +273,62 @@ for (const viewport of [
 }
 
 for (const width of [375, 1440]) {
+  test(`换了视频模型后提醒重新分段，镜头内容不动 ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const source = `第1集 开门\n1-1 老店\n${"△她拿起钥匙走到门口。\n".repeat(8)}`;
+    const document: TimedDocument = { ...emptyTimedDocument, source };
+    const board = buildTimedEpisode(
+      storyboardSource(document).episodes[0],
+      document.options
+    );
+    let saved: TimedDocument | undefined;
+    await page.route("**/api/**", (route) => {
+      if (route.request().method() === "POST") {
+        saved = route.request().postDataJSON().document;
+        return route.fulfill({ json: { version: 2 } });
+      }
+      return route.fulfill({
+        json:
+          new URL(route.request().url()).pathname === "/api/timed-storyboard"
+            ? {
+                title: "时间分镜",
+                version: 1,
+                document: { ...document, boards: [board] },
+                videoLimit: { model: "gen3a_turbo", maxSec: 10 },
+              }
+            : [],
+      });
+    });
+    await page.goto(fixture, { waitUntil: "domcontentloaded" });
+    await openTool(page, "重做这一集");
+    await expect(
+      page.getByText(/一次最多拍 10 秒，会按 10 秒分段/)
+    ).toBeVisible();
+    await expect(
+      page.getByLabel("每段视频最长几秒").locator("option").last()
+    ).toHaveText("15 秒（模型拍不到）");
+    if (process.env.SHOT)
+      await page.screenshot({ path: `${process.env.SHOT}-${width}.png` });
+    await page
+      .getByRole("button", { name: "按每段最长 10 秒重新分段" })
+      .click();
+    await expect(
+      page.getByText(/重新分成了 \d+ 段，镜头内容没有动/)
+    ).toBeVisible();
+    const shots = (b: typeof board) =>
+      b.scenes.flatMap((s) => s.segments.flatMap((g) => g.shots));
+    expect(saved!.options.clipSec).toBe(10);
+    expect(shots(saved!.boards[0])).toEqual(shots(board));
+    await expect(page.getByRole("button", { name: /重新分段$/ })).toHaveCount(
+      0
+    );
+    expect(
+      await page.evaluate(() => globalThis.document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+  });
+
   test(`15 秒导演稿等待、刷新恢复、重试与文字图层 ${width}`, async ({
     page,
   }) => {

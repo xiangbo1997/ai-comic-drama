@@ -1,3 +1,5 @@
+import { clipWithin } from "@/lib/segment-planning";
+import { readVideoClipLimit } from "@/services/storyboard/clip-limit";
 import { workSettings } from "@/services/storyboard/work-settings";
 import { latest, checkDocument, save } from "@/services/storyboard/versions";
 import { directorReceipt } from "@/services/storyboard/director-receipt";
@@ -213,13 +215,21 @@ export async function GET(request: NextRequest) {
         throw new WritingHttpError("找不到该分镜版本", 404);
       if (!requested && !scope.startsWith("standalone:"))
         throw new WritingHttpError("找不到该分镜工作区", 404);
+      const videoLimit = await readVideoClipLimit(userId);
       const document = requested
         ? portableTimedDocument(timedDocumentSchema.parse(requested.document))
-        : emptyTimedDocument;
+        : {
+            ...emptyTimedDocument,
+            options: {
+              ...emptyTimedDocument.options,
+              clipSec: clipWithin(videoLimit),
+            },
+          };
       return {
         title: document.filename || document.boards[0]?.title || "时间分镜",
         version: requested?.version ?? 0,
         document,
+        ...(videoLimit && { videoLimit }),
         ...(document.screenplay && {
           work: await workSettings(prisma, userId, document),
           references: await screenplayStoryboardReferences(

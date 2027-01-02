@@ -2,8 +2,9 @@ import { quoteStartFrame } from "./director-first-frame";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import {
   compileMuseTaskPrompt,
-  museUnitPromptLimit,
   museShotLines,
+  museUnitMaxSeconds,
+  museUnitPromptLimit,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
 import {
@@ -243,11 +244,11 @@ export function createVideoBoardCardPreflight(
     }
     if (card.generationPlan?.shootingUnit && config.protocol === "muse2api") {
       if (
-        seconds > 10 ||
+        seconds > museUnitMaxSeconds(card) ||
         seconds < 4 ||
         compiled.submissionPrompt.length > museUnitPromptLimit(card)
       ) {
-        input.capabilityIssue = `这一段要在 4 到 10 秒之间，文字不超过 ${museUnitPromptLimit(card)} 字。`;
+        input.capabilityIssue = `这一段要在 4 到 ${museUnitMaxSeconds(card)} 秒之间，文字不超过 ${museUnitPromptLimit(card)} 字。`;
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {
