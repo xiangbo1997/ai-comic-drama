@@ -15,7 +15,7 @@ describe("画板通道准入和未知任务", () => {
     };
     expect(videoBoardGenerationIssue(input)).toBeNull();
     expect(videoBoardGenerationIssue({ ...input, hasStart: true })).toContain(
-      "普通参考图"
+      "不收开场画面"
     );
     expect(videoBoardGenerationIssue({ ...input, duration: 16 })).toContain(
       "4–15"
@@ -27,7 +27,7 @@ describe("画板通道准入和未知任务", () => {
         duration: 30,
         images: 10,
       })
-    ).toContain("最多提交 9 张");
+    ).toContain("最多发 9 张");
     expect(
       videoBoardGenerationIssue({ ...input, promptLength: 5001 })
     ).toContain("5000字");
@@ -41,7 +41,7 @@ describe("画板通道准入和未知任务", () => {
         images: 2,
         hasStart: true,
       })
-    ).toContain("单张");
+    ).toContain("一次只收一张图");
   });
   it("Muse 的起画图计入10图上限", () => {
     expect(

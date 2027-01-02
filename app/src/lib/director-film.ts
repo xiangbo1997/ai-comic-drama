@@ -26,7 +26,7 @@ export function openingValues(title: string, params: unknown): FilmOpening {
     ?.credentials;
   const text = (s: unknown) => (typeof s === "string" ? s.trim() : "");
   return {
-    title: text(title),
+    title: text(title).replace(/ · 分镜 v\d+$/u, ""),
     licenseNo: text(saved?.licenseNo),
     approvalNo: text(saved?.approvalNo),
     programNo: text(saved?.programNo),

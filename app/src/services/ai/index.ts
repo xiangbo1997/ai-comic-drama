@@ -217,9 +217,7 @@ export async function chatCompletion(
               const model = options.model || "deepseek-chat";
 
               if (!apiKey) {
-                throw new Error(
-                  "未配置 LLM 服务，请在 AI 模型配置页面添加配置"
-                );
+                throw new Error("未配置 LLM 服务，请在 模型配置页面添加配置");
               }
 
               const provider = getLLMProvider("openai");
@@ -262,7 +260,7 @@ async function generateImageWithEnvReplicate(
 ): Promise<string> {
   if (!process.env.REPLICATE_API_TOKEN) {
     throw new Error(
-      "未配置图像生成服务。请前往「设置 > AI 模型配置 > 图像生成」配置 Provider 并将其设为默认；或在服务端环境变量中设置 REPLICATE_API_TOKEN。"
+      "未配置图像生成服务。请前往「模型配置 > 图片」配置 Provider 并将其设为默认；或在服务端环境变量中设置 REPLICATE_API_TOKEN。"
     );
   }
 
@@ -452,7 +450,7 @@ export async function generateVideo(
             );
           }
           if (!runwayApiKey) {
-            throw new Error("未配置视频生成服务，请在 AI 模型配置页面添加配置");
+            throw new Error("未配置视频生成服务，请在 模型配置页面添加配置");
           }
           const provider = getVideoProvider("runway");
           return provider.generateVideo(

@@ -353,6 +353,66 @@ export async function acceptByConsent(
     return !!(await db.$executeRaw`UPDATE "VideoQualityReview" SET decision=${JSON.stringify(decision)}::jsonb WHERE id=${row.id} AND "userId"=${userId} AND status='completed' AND decision IS NULL AND id=(SELECT id FROM "VideoQualityReview" WHERE "projectId"=${projectId} AND "userId"=${userId} AND kind='candidate' AND "targetId"=${row.targetId} ORDER BY "createdAt" DESC,id DESC LIMIT 1)`);
   });
 }
+/** 作者看完直接选用一条。检查还没做完时先排队，做完再用；文件坏了不能用。 */
+export async function acceptByAuthor(
+  userId: string,
+  projectId: string,
+  resultId: string
+): Promise<
+  { state: "checking" } | { state: "ready"; reviewId: string; concern?: string }
+> {
+  await requireReviewStorage("quality");
+  const media = await source(userId, projectId, {
+    kind: "candidate",
+    targetId: resultId,
+  });
+  return prisma.$transaction(async (db) => {
+    await lockVideoBoard(db, projectId);
+    const [row] = await db.$queryRaw<QualityReview[]>`
+      SELECT * FROM "VideoQualityReview"
+      WHERE "userId"=${userId} AND "projectId"=${projectId} AND kind='candidate' AND "targetId"=${resultId}
+      ORDER BY "createdAt" DESC,id DESC LIMIT 1`;
+    if (row?.status === "queued" || row?.status === "running")
+      return { state: "checking" as const };
+    if (
+      !row?.report ||
+      row.status !== "completed" ||
+      row.contentHash !== media.contentHash ||
+      row.inputHash !== media.inputHash ||
+      // 之前逐项打分没通过，作者改主意时按新的一次检查来。
+      (row.decision && !row.decision.approved)
+    ) {
+      await db.$executeRaw`INSERT INTO "VideoQualityReview" (id,"userId","projectId",kind,"targetId","operationId","inputHash","contentHash",status)
+        VALUES (${randomUUID()},${userId},${projectId},'candidate',${resultId},${`use:${randomUUID()}`},${media.inputHash},${media.contentHash},'queued')`;
+      return { state: "checking" as const };
+    }
+    if (
+      row.report.metrics.decodeStatus === "failed" ||
+      row.report.duration <= 0
+    )
+      throw fail("这条视频文件打不开，不能用，请重拍这一段。");
+    const concern =
+      row.report.directorReview?.status === "failed"
+        ? row.report.directorReview.note
+        : reviewBlocked(row.report)
+          ? row.report.issues[0]
+          : undefined;
+    if (!row.decision) {
+      const decision: NonNullable<QualityReview["decision"]> = {
+        by: "author",
+        checks: [],
+        score: 0,
+        atMs: 0,
+        approved: true,
+        decidedAt: new Date().toISOString(),
+        note: "作者看过，直接选用。",
+        ...(concern && { doubt: concern }),
+      };
+      await db.$executeRaw`UPDATE "VideoQualityReview" SET decision=${JSON.stringify(decision)}::jsonb WHERE id=${row.id}`;
+    }
+    return { state: "ready" as const, reviewId: row.id, concern };
+  });
+}
 // 每次领取一个实际文件，媒体错误仅影响审核任务，不能使已付费生成重新下单。
 export async function runOneQualityReview(projectId?: string) {
   if (!(await readReviewStorage()).quality) return false;

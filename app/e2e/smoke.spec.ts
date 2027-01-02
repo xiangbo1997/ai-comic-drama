@@ -127,9 +127,9 @@ test("登录尊重 callbackUrl：深链登录后回到原页面", async ({ page 
   await registerFreshUser(page);
 
   await expect(page).toHaveURL(/\/credits/, { timeout: 30_000 });
-  await expect(page.getByText("当前积分")).toBeVisible();
+  await expect(page.getByText("剩余积分")).toBeVisible();
   // 积分明细区块存在（ux 整改验证）
-  await expect(page.getByText("积分明细")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "积分明细" })).toBeVisible();
 });
 
 test("视频生成和剪辑各自创建作品", async ({ page }) => {
@@ -138,13 +138,11 @@ test("视频生成和剪辑各自创建作品", async ({ page }) => {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 });
 
   await page.goto("/video-generation");
-  await fillWhenReady(page, "视频画板名称", "分镜生成试片", "创建视频画板");
-  await page.getByRole("button", { name: "创建视频画板" }).click();
+  await page.getByRole("button", { name: "单独拍一段" }).click();
   await expect(page).toHaveURL(/\/video-generation\//);
 
   await page.goto("/video-edit");
-  await expect(page.getByText("分镜生成试片")).toHaveCount(0);
-  await fillWhenReady(page, "剪辑时间线名称", "剪辑试片", "创建剪辑时间线");
-  await page.getByRole("button", { name: "创建剪辑时间线" }).click();
+  await expect(page.getByText("单独片段")).toHaveCount(0);
+  await page.getByRole("button", { name: "传视频来剪" }).click();
   await expect(page).toHaveURL(/\/video-edit\//);
 });

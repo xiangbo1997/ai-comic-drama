@@ -28,13 +28,13 @@ export function FinishingPackagePanel({
       <div className="space-y-2">
         {!fixedOpening && (
           <ToggleRow
-            label="片头标题卡（剧名 + 集数）"
+            label="片头，写剧名和第几集"
             checked={titleCard}
             onChange={(v) => onTitleCardsChange(v, endCard)}
           />
         )}
         <ToggleRow
-          label="片尾钩子卡（下集悬念 + 追更）"
+          label="片尾，留一句悬念，引人看下一集"
           checked={endCard}
           onChange={(v) => onTitleCardsChange(titleCard, v)}
         />
@@ -43,7 +43,7 @@ export function FinishingPackagePanel({
       {/* 全片调色 */}
       <div className="border-border space-y-2 border-t pt-3">
         <ToggleRow
-          label="全片调色（统一色调）"
+          label="整集调成一个色调"
           checked={colorGrade.enabled}
           onChange={(v) => onColorGradeChange({ ...colorGrade, enabled: v })}
         />
@@ -72,7 +72,7 @@ export function FinishingPackagePanel({
               );
             })}
             <p className="text-muted-foreground pt-1 text-[10px]">
-              * 预览为近似效果，成片以导出为准
+              上面预览看到的颜色只是大概，以导出的成片为准。
             </p>
           </div>
         )}

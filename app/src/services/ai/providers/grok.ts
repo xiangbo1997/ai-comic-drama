@@ -164,7 +164,7 @@ export const grokImage: ImageProvider = {
     if (model && isLikelyWrongCategoryModel(model)) {
       log.warn(
         `模型「${model}」看起来像文本对话模型，但仍按 Grok 图像生成请求发出；` +
-          `若上游报错，请确认「设置 > AI 模型配置 > 图像生成」的模型选择`
+          `若上游报错，请确认「模型配置 > 图片」的模型选择`
       );
     }
 

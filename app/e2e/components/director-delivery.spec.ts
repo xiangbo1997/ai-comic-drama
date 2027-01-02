@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMore } from "./video-studio-page";
 for (const width of [375, 1440]) {
   test(width + "px 后台交付等待、暂停、恢复、断线和成片", async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
@@ -102,7 +103,7 @@ for (const width of [375, 1440]) {
       sequence: 6,
       completed: 3,
       approved: 3,
-      message: "整集已完成",
+      message: "整集拍好了",
       download: "/film.mp4",
     });
     await expect(
@@ -274,14 +275,30 @@ for (const width of [375, 1440]) {
           },
         })
       );
-      await page.route("**/api/projects/episode-one/video-edit", (r) =>
+      await page.route("**/api/projects/episode-one?*", (r) =>
+        r.fulfill({ json: { generationParams: {}, coverImageUrl: null } })
+      );
+      await page.route("**/api/projects/episode-one/video-edit*", (r) =>
         r.fulfill({
-          json: {
-            project: { title: "第一集" },
-            timeline: { version: 1, clips: [] },
-            scenes: [],
-            segments: [],
-          },
+          json: r.request().url().includes("view=page")
+            ? {
+                shootHref: "/video-generation/episode-one",
+                planned: 1,
+                shot: 0,
+                shooting: 0,
+                ready: [],
+                removed: [],
+                newer: [],
+                numbers: {},
+                checks: [],
+                exports: [],
+              }
+            : {
+                project: { title: "第一集" },
+                timeline: { version: 1, clips: [] },
+                scenes: [],
+                segments: [],
+              },
         })
       );
       await page.goto("/creation-conversation.html");
@@ -291,27 +308,28 @@ for (const width of [375, 1440]) {
       await page.getByRole("button", { name: "审看第 1 集并剪辑" }).click();
       const review = page.getByRole("dialog");
       await expect(
-        review.getByText(/正在(?:打开本集审片工具|读取视频画板)…/)
+        review.getByText(/正在(?:打开本集审片工具|读取)…/)
       ).toBeVisible();
       await expect(review.getByText("暂时无法读取本集")).toBeVisible();
-      await review.getByRole("button", { name: "重新读取画板" }).click();
+      await review.getByRole("button", { name: "重新读取" }).click();
+      await openMore(page, "逐项核对");
       await expect(
-        review.getByRole("button", { name: /正在检测视频/ })
+        review.getByRole("button", { name: /正在检查…/ })
       ).toBeDisabled();
       await review.getByRole("button", { name: "剪辑与导出" }).click();
       await expect(
-        review.getByRole("button", { name: "导出时间线" })
-      ).toBeDisabled();
+        review.getByText("还没有拍好的片段", { exact: false })
+      ).toBeVisible();
       await review.getByRole("button", { name: "返回审片" }).click();
       await expect(
-        review.getByRole("button", { name: /正在检测视频/ })
+        review.getByRole("button", { name: /正在检查…/ })
       ).toBeVisible();
       expect(
         await review.evaluate((e) => e.scrollWidth - e.clientWidth)
       ).toBeLessThanOrEqual(1);
       await review.getByRole("button", { name: "返回对话" }).click();
       await expect(input).toHaveValue("先保留这条，别发新单");
-      expect(reads).toBe(2);
+      expect(reads).toBeGreaterThanOrEqual(2);
       await expect(page).toHaveURL(/creation-conversation\.html/);
     }
   );

@@ -56,22 +56,21 @@ export function JianyingDraftPanel({
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground text-sm">
-        导出剪映草稿包（含时间轴 + 全部素材 +
-        字幕），解压到剪映草稿目录即可打开继续精修。
+        把片段、字幕和顺序打成一包。解压到剪映的草稿文件夹，在剪映里打开就能接着剪。
       </p>
 
       <button
         type="button"
         onClick={() => mutation.mutate()}
         disabled={mutation.isPending}
-        className="bg-primary hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50"
+        className="bg-primary text-primary-foreground hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50"
       >
         {mutation.isPending ? (
           <Loader2 size={15} className="animate-spin" />
         ) : (
           <Clapperboard size={15} />
         )}
-        {mutation.isPending ? "正在打包草稿..." : "导出剪映草稿"}
+        {mutation.isPending ? "正在打包…" : "打包剪映草稿"}
       </button>
 
       {mutation.isError && (
@@ -94,8 +93,7 @@ export function JianyingDraftPanel({
       )}
 
       <p className="text-muted-foreground text-xs">
-        兼容剪映专业版 5.9+ 与
-        CapCut；新版剪映可直接打开，保存后草稿会被剪映加密属正常现象。
+        电脑上的剪映专业版 5.9 以上和 CapCut 都能打开。
       </p>
     </div>
   );

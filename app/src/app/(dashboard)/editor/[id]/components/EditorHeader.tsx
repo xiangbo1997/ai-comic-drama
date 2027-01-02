@@ -103,9 +103,9 @@ export function EditorHeader({
     <header className="border-border flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-2 py-2 sm:px-4 sm:py-3">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:gap-4">
         <Link
-          href="/projects"
+          href="/video-generation"
           className="hover:bg-card rounded-lg p-2"
-          aria-label="返回项目列表"
+          aria-label="回到视频页"
         >
           <ArrowLeft size={20} />
         </Link>
@@ -172,7 +172,7 @@ export function EditorHeader({
           </div>
         )}
       </div>
-      <div className="flex w-full shrink-0 items-center justify-end gap-1 sm:gap-2 md:w-auto">
+      <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-1 whitespace-nowrap sm:gap-2 md:w-auto">
         <ProjectAssistantButton projectId={projectId} title={title} />
         <div className="hidden sm:block">
           <CreditsDisplay />
@@ -244,7 +244,7 @@ export function EditorHeader({
         </button>
         <button
           onClick={onPreview}
-          className="border-agent text-agent hover:bg-agent/10 flex items-center gap-2 rounded-lg border px-4 py-2 transition disabled:cursor-not-allowed disabled:opacity-50"
+          className="border-agent text-agent hover:bg-agent/10 flex items-center gap-2 rounded-lg border px-3 py-2 transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
           disabled={!hasScenes}
         >
           <Play size={18} />
@@ -260,7 +260,7 @@ export function EditorHeader({
                 ? "至少为一个分镜生成图片或视频后才能导出"
                 : "导出成片"
           }
-          className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex items-center gap-2 rounded-lg px-4 py-2 disabled:cursor-not-allowed"
+          className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex items-center gap-2 rounded-lg px-3 py-2 disabled:cursor-not-allowed"
         >
           <Download size={18} />
           导出

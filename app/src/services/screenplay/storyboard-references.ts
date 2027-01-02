@@ -7,6 +7,7 @@ import {
   CHARACTER_SHEET_INTENT,
   SERIES_SHEET_SOURCE,
 } from "@/lib/assets/character-sheet";
+import { lookImageName } from "@/lib/assets/image-name";
 import { assetApprovedForScope } from "@/lib/assets/contracts";
 import type { AssetKind, AssetScope } from "@/lib/assets/types";
 import { parseTraditionalScript } from "@/lib/timed-storyboard";
@@ -179,6 +180,15 @@ export async function personalStoryboardReferences(
               assetName: asset!.name,
               assetId: asset!.id,
               variant: variant.name,
+              title:
+                item.name ??
+                lookImageName(
+                  { kind, name: asset!.name },
+                  {
+                    ...variant,
+                    axes: variant.axes as Record<string, unknown>,
+                  }
+                ),
               variantId: variant.id,
               isSheet:
                 item.source === SERIES_SHEET_SOURCE ||

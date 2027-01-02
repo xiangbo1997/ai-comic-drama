@@ -463,7 +463,7 @@ export async function queueAssetMainImage(
   if (prior) return readAssetPlan(userId, prior.id);
   const redraw = quote?.redrawCandidateHash;
   if (redraw && assetCandidateHash(base, base.media) !== redraw)
-    throw new AssetStoreError("候选图或主图选择已变化，请重新核价");
+    throw new AssetStoreError("候选图或主图选择已变化，请重新报价");
   if (
     quote &&
     !redraw &&
@@ -482,7 +482,7 @@ export async function queueAssetMainImage(
   if (active) return active;
   const { configId, config } = await defaultAssetImageModel(userId);
   if (quote && (quote.configId !== configId || quote.model !== config.model))
-    throw new AssetStoreError("图像模型已变化，请重新核价");
+    throw new AssetStoreError("图像模型已变化，请重新报价");
   const options = assetImageOptions(config);
   const sheet = asset.kind === "character" && quote?.layout === "sheet";
   const order = sheet
@@ -520,7 +520,7 @@ export async function queueAssetMainImage(
     sheet
   );
   if (quote && plan.request.maxCredits !== quote.price)
-    throw new AssetStoreError("图像单价已变化，请重新核价");
+    throw new AssetStoreError("图像单价已变化，请重新报价");
   return confirmAssetPlan(
     userId,
     plan.id,

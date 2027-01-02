@@ -412,7 +412,7 @@ async function synchronizeReferences(
           : refs.get(memberId);
       if (!ref) continue;
       available.add(memberId);
-      const { variantName: _, ...item } = ref;
+      const { variantName: _, title: _title, ...item } = ref;
       const stateRevision = await createAssetState(
         userId,
         item.instanceId,

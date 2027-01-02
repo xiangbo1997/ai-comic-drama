@@ -178,7 +178,7 @@ export async function getUserLLMConfig(
 
   // 显式选中的通道不可降级到其他用户/平台配置，避免错用凭据与计费。
   if (configId && !effectiveConfig) {
-    throw new Error("所选大语言模型配置不可用");
+    throw new Error("所选文字模型配置不可用");
   }
 
   // 用户自己没配 LLM → 回落到平台兜底账号（若已配置）

@@ -16,7 +16,6 @@ import {
   KeyRound,
   Loader2,
   Plus,
-  Trash2,
 } from "lucide-react";
 import { ErrorState } from "@/components/ui/query-state";
 import { useToast } from "@/components/ui/toast";
@@ -73,25 +72,33 @@ export default function McpSettingsPage() {
       const res = await fetch(`/api/user/mcp-keys/${id}`, { method: "DELETE" });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw new Error(json.error || "吊销失败");
+        throw new Error(json.error || "删除失败");
       }
     },
     onSuccess: () => {
+      // 刚建的那把可能就是删掉的，别再留着让人复制。
+      setFreshKey(null);
       queryClient.invalidateQueries({ queryKey: ["mcp-keys"] });
-      toast.success("密钥已吊销");
+      toast.success("密钥已删除");
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
   const copy = async (text: string, label: string) => {
-    await navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      toast.error("没能自动复制，请手动选中复制");
+      return;
+    }
     setCopied(label);
     setTimeout(() => setCopied(null), 2000);
   };
 
   const handleRevoke = async (key: McpKey) => {
     const ok = await toast.confirm(
-      `确定要吊销「${key.name}」吗？正在使用它的客户端会立即失效。`
+      `确定删除「${key.name}」吗？正在用它的工具会马上断开。`,
+      "删除"
     );
     if (!ok) return;
     revokeMutation.mutate(key.id);
@@ -120,12 +127,14 @@ export default function McpSettingsPage() {
   const keys = data?.keys ?? [];
 
   return (
-    <div className="container mx-auto max-w-5xl px-6 py-8">
+    <div className="container mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-8">
-        <h1 className="text-foreground mb-2 text-2xl font-bold">MCP 接入</h1>
+        <h1 className="text-foreground mb-2 text-2xl font-bold">
+          连接外部工具
+        </h1>
         <p className="text-muted-foreground">
-          把 AI 助手接进剧本工作台：在对话里起草世界观、写剧本、转分镜。
-          出图、配音与导出仍在网页编辑器完成。
+          给会用命令行的人准备的。接上以后，可以在 Claude Code 这类支持 MCP
+          的助手里写剧本、拆分镜。平时在网站里创作不用管这一页。
         </p>
       </div>
 
@@ -139,7 +148,7 @@ export default function McpSettingsPage() {
                 请立即保存，此密钥只显示这一次
               </p>
               <p className="text-muted-foreground mt-1 text-sm">
-                关闭后无法再次查看。密钥等同账号密码，泄露者可用你的额度生成内容。
+                关闭后无法再次查看。密钥等同账号密码，别人拿到就能用你的账号。
               </p>
             </div>
           </div>
@@ -149,7 +158,7 @@ export default function McpSettingsPage() {
             </code>
             <button
               onClick={() => copy(freshKey, "fresh")}
-              className="bg-primary hover:bg-primary/90 flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-white transition"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs transition"
             >
               {copied === "fresh" ? <Check size={13} /> : <Copy size={13} />}
               {copied === "fresh" ? "已复制" : "复制"}
@@ -165,24 +174,25 @@ export default function McpSettingsPage() {
       )}
 
       {/* 密钥列表 */}
-      <div className="bg-card mb-6 rounded-xl p-6">
+      <div className="bg-card mb-6 rounded-xl p-4 sm:p-5">
         <h2 className="text-foreground mb-4 flex items-center gap-2 text-lg font-semibold">
           <KeyRound size={18} />
           接入密钥
         </h2>
 
-        <div className="mb-4 flex gap-2">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row">
           <input
+            aria-label="密钥用途"
             value={newKeyName}
             onChange={(e) => setNewKeyName(e.target.value)}
             placeholder="密钥用途，如「我的 MacBook」"
             maxLength={50}
-            className="border-border bg-background text-foreground placeholder:text-muted-foreground flex-1 rounded-lg border px-3 py-2 text-sm outline-none focus:ring-1"
+            className="border-border bg-background text-foreground placeholder:text-muted-foreground flex-1 rounded-lg border px-3 py-2.5 text-sm outline-none focus:ring-1"
           />
           <button
             onClick={() => createMutation.mutate(newKeyName.trim())}
             disabled={!newKeyName.trim() || createMutation.isPending}
-            className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm text-white transition disabled:cursor-not-allowed"
+            className="bg-primary hover:bg-primary/90 text-primary-foreground flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             {createMutation.isPending ? (
               <Loader2 size={14} className="animate-spin" />
@@ -193,9 +203,13 @@ export default function McpSettingsPage() {
           </button>
         </div>
 
+        <p className="text-muted-foreground -mt-2 mb-4 text-xs">
+          先写这把密钥给哪台电脑或哪个工具用，再点创建。
+        </p>
+
         {keys.length === 0 ? (
           <p className="text-muted-foreground py-6 text-center text-sm">
-            还没有密钥。创建一把后即可在 AI 助手里接入。
+            还没有密钥，先创建一个。
           </p>
         ) : (
           <div className="space-y-2">
@@ -210,7 +224,7 @@ export default function McpSettingsPage() {
                       {key.name}
                     </span>
                     {key.expired && (
-                      <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] text-red-500">
+                      <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-xs text-red-500">
                         已过期
                       </span>
                     )}
@@ -218,7 +232,7 @@ export default function McpSettingsPage() {
                   <p className="text-muted-foreground mt-0.5 font-mono text-xs">
                     {key.keyPrefix}••••••••
                   </p>
-                  <p className="text-muted-foreground mt-0.5 text-[11px]">
+                  <p className="text-muted-foreground mt-0.5 text-xs">
                     创建于 {new Date(key.createdAt).toLocaleDateString("zh-CN")}
                     {key.lastUsedAt
                       ? ` · 最近使用 ${new Date(key.lastUsedAt).toLocaleDateString("zh-CN")}`
@@ -228,10 +242,10 @@ export default function McpSettingsPage() {
                 <button
                   onClick={() => handleRevoke(key)}
                   disabled={revokeMutation.isPending}
-                  className="text-muted-foreground shrink-0 rounded-lg p-2 transition hover:bg-red-500/10 hover:text-red-500"
-                  title="吊销"
+                  className="text-muted-foreground hover:text-destructive min-h-11 shrink-0 rounded-lg px-3 text-sm transition"
+                  aria-label={`删除密钥${key.name}`}
                 >
-                  <Trash2 size={15} />
+                  删除
                 </button>
               </div>
             ))}
@@ -240,11 +254,11 @@ export default function McpSettingsPage() {
       </div>
 
       {/* 接入引导 */}
-      <div className="bg-card rounded-xl p-6">
-        <h2 className="text-foreground mb-4 text-lg font-semibold">接入方式</h2>
+      <div className="bg-card rounded-xl p-4 sm:p-5">
+        <h2 className="text-foreground mb-4 text-lg font-semibold">怎么接</h2>
 
         <p className="text-muted-foreground mb-3 text-sm">
-          在终端执行（把密钥放进环境变量，避免硬编码进会被提交的配置文件）：
+          把下面的命令复制到终端运行，把第一行换成刚才的密钥：
         </p>
         <CommandBlock
           label="cli"
@@ -257,18 +271,16 @@ claude mcp add --transport http comic-drama ${getOrigin()}/api/mcp \\
 
         <div className="border-border mt-6 border-t pt-4">
           <h3 className="text-foreground mb-2 text-sm font-medium">
-            接进来能做什么
+            接上以后能做什么
           </h3>
-          <ul className="text-muted-foreground space-y-1.5 text-sm">
-            <li>· 一句话想法 → 世界观、主角、题材、片名</li>
-            <li>· 生成结构化短剧脚本，按爆款方法论自审打磨</li>
-            <li>· 脚本直转分镜列表并落库</li>
-            <li>· 批量起草角色人设</li>
-            <li>· 读取项目、分镜、角色、系列故事圣经</li>
+          <ul className="text-muted-foreground list-disc space-y-1.5 pl-5 text-sm">
+            <li>从一句话想法写出世界观、主角、题材和片名</li>
+            <li>写分集剧本，并检查钩子和节奏</li>
+            <li>把剧本拆成分镜，起草人物设定</li>
+            <li>读取作品、分镜、人物和系列设定</li>
           </ul>
-          <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
-            以上均为文本环节，不消耗积分。出图、配音、视频与导出需要看画面判断效果，
-            仍在网页编辑器完成——每个工具都会返回编辑器链接方便跳转。
+          <p className="text-muted-foreground mt-3 text-sm">
+            这些都是文字工作，不花积分。出图、配音、视频和导出要看画面，仍在网站里做，每一步都会给出网站链接。
           </p>
         </div>
       </div>
@@ -300,7 +312,7 @@ function CommandBlock({
       </pre>
       <button
         onClick={() => onCopy(command, label)}
-        className="bg-secondary hover:bg-secondary/80 absolute top-2 right-2 flex items-center gap-1 rounded px-2 py-1 text-[11px] transition"
+        className="bg-secondary hover:bg-secondary/80 absolute top-2 right-2 flex items-center gap-1 rounded px-2 py-1 text-xs transition"
       >
         {copied === label ? <Check size={11} /> : <Copy size={11} />}
         {copied === label ? "已复制" : "复制"}

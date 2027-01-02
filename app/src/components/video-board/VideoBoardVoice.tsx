@@ -133,7 +133,7 @@ export function VideoBoardVoice({
     setError("");
     try {
       const selected = lines.filter((line) => line.enabled);
-      if (!selected.length) throw new Error("请至少选择一句需要配音的对白。");
+      if (!selected.length) throw new Error("请至少选一句台词。");
       if (selected.some((line) => !line.referenceId))
         throw new Error(
           "请为每句选中的对白明确选择该角色的音色；未关联角色请先回正文添加音色引用。"
@@ -204,7 +204,7 @@ export function VideoBoardVoice({
       className="border-border rounded border p-3"
     >
       <summary className="cursor-pointer text-sm font-medium">
-        多角色配音并合成
+        给这一条配音
       </summary>
       <p className="text-muted-foreground mt-3 text-xs">
         对白来自这个结果的原始提示词。逐句核对说话人与音色，设置在视频内的开始秒数，不会自动把一个角色的声音给其他人物。
@@ -225,7 +225,7 @@ export function VideoBoardVoice({
             category="TTS"
             value={config}
             onChange={(id) => setConfig(id)}
-            placeholder="选择配音通道"
+            placeholder="选配音模型"
           />
           {lines.map((line, index) => (
             <div key={line.id} className="bg-background space-y-2 rounded p-3">
@@ -244,16 +244,16 @@ export function VideoBoardVoice({
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="text-xs">
-                  本句音色
+                  这句用谁的声音
                   <select
-                    aria-label={`第${index + 1}句音色`}
+                    aria-label={`第${index + 1}句用谁的声音`}
                     value={line.referenceId}
                     onChange={(event) =>
                       patchLine(index, { referenceId: event.target.value })
                     }
                     className="bg-card mt-1 min-h-10 w-full rounded border p-2"
                   >
-                    <option value="">请选择这个角色的音色</option>
+                    <option value="">请选声音</option>
                     {voices.map((voice) => (
                       <option key={voice.id} value={voice.id}>
                         {voice.alias} · {voice.provider}
@@ -300,7 +300,7 @@ export function VideoBoardVoice({
               checked={mix}
               onChange={(event) => setMix(event.target.checked)}
             />
-            保留原视频声音并混合配音
+            保留原来的声音，和配音混在一起
           </label>
         </fieldset>
         <Button
@@ -314,18 +314,18 @@ export function VideoBoardVoice({
             : jobsReadFailed
               ? "配音任务读取失败，正在重试…"
               : unresolved
-                ? "配音提交待核对原通道"
+                ? "配音结果没收到，请核对"
                 : submitting
-                  ? "正在提交配音合成…"
+                  ? "正在提交…"
                   : running
-                    ? "正在配音并合成…"
+                    ? "正在配音…"
                     : unknown
-                      ? "按原操作核对配音提交"
-                      : "生成配音并合成这个视频"}
+                      ? "核对刚才的配音"
+                      : "开始配音"}
         </Button>
         {unknown && (
           <p role="status" className="text-primary text-sm">
-            提交结果待核对，再次点击将重放原操作，不新建重复任务。
+            结果还没收到，再点一次是核对，不会重复扣。
           </p>
         )}
         {error && (
@@ -340,13 +340,13 @@ export function VideoBoardVoice({
           >
             <p role="status">
               {pending(job.status)
-                ? "正在配音并合成，刷新后继续显示任务状态。"
+                ? "正在配音，关掉页面也会接着做。"
                 : job.status === "COMPLETED"
-                  ? "配音合成完成，待成片复核。"
+                  ? "配好了，听一遍看对不对。"
                   : job.status === "FAILED"
-                    ? "配音合成失败，输入已保留，可调整后重试。"
+                    ? "没配成，改一下再试。"
                     : job.status === "UNKNOWN"
-                      ? "配音提交结果待核对，请核对原通道，勿重复下单。"
+                      ? "配音结果没收到，先核对，别重复配。"
                       : job.status}
             </p>
             {job.error && (
@@ -357,7 +357,7 @@ export function VideoBoardVoice({
             {job.status === "COMPLETED" && job.resultId && (
               <>
                 <video
-                  aria-label="配音合成视频"
+                  aria-label="配好音的视频"
                   src={`/api/video-board-results/${encodeURIComponent(job.resultId)}/content`}
                   controls
                   playsInline
@@ -369,7 +369,7 @@ export function VideoBoardVoice({
                   download
                   className="text-primary inline-block min-h-10 py-2 underline"
                 >
-                  下载配音合成结果
+                  下载配好音的
                 </a>
               </>
             )}

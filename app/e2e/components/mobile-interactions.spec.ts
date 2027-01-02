@@ -101,7 +101,7 @@ test("长时间轴与工具栏限制在320px视口内，装饰设置可滚到末
   ).toBe(320);
   for (const [button, title, saved] of [
     ["滤镜/变速", "滤镜 / 变速 / 音效（按分镜）", "滤镜已保存"],
-    ["转场", "转场设置（分镜之间）", "转场已保存"],
+    ["转场", "转场", "转场已保存"],
   ]) {
     await page.getByRole("button", { name: button, exact: true }).click();
     const dialog = page.getByRole("dialog");
@@ -162,7 +162,7 @@ test("工作流1起数据库镜序仍按显示位置标注首镜，不跳成第2
     .click();
   await page.getByRole("button", { name: "转场", exact: true }).click();
   await expect(
-    page.getByRole("dialog").getByText("镜 #1 → 镜 #2", { exact: true })
+    page.getByRole("dialog").getByText("第 1 段接第 2 段", { exact: true })
   ).toBeVisible();
   await page
     .getByRole("dialog")
@@ -200,9 +200,9 @@ test("触屏可调整时间轴镜长", async ({ page }) => {
 test("320px字幕、水印和贴图弹窗主要控件可达且完成可保存", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   for (const [name, title, saved] of [
-    [/^字幕/, "字幕样式（全片统一）", "字幕已保存"],
-    ["品牌水印", "品牌水印 / Logo（全片统一）", "水印已保存"],
-    ["+ 贴图", "贴图 / 表情（按分镜叠加）", "贴图已保存"],
+    [/^字幕/, "字幕样式", "字幕已保存"],
+    ["品牌水印", "水印", "水印已保存"],
+    ["+ 贴图", "贴图", "贴图已保存"],
   ] as const) {
     await page.getByRole("button", { name }).first().click();
     const dialog = page.getByRole("dialog");

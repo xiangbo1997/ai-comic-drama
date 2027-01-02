@@ -6,6 +6,7 @@ import {
   DEFAULT_SUBTITLE_STYLE,
   type SubtitleStyle,
 } from "@/types/export-style";
+import { DEFAULT_SUBTITLE_FONT_ID, SUBTITLE_FONTS } from "@/lib/subtitle-fonts";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import {
   Dialog,
@@ -30,7 +31,9 @@ export function SubtitleStyleDialog({
   onClose,
   onTranscribe,
   previewImageUrl,
+  previewVideoUrl,
   aspectRatio,
+  withFont = false,
 }: {
   initialValue?: SubtitleStyle;
   onSave: (style: SubtitleStyle) => void;
@@ -39,8 +42,11 @@ export function SubtitleStyleDialog({
   onTranscribe?: () => Promise<string>;
   /** 预览底板图（首个有图分镜的画面）；缺省时面板显示占位 */
   previewImageUrl?: string;
+  previewVideoUrl?: string;
   /** 画面比例（如 "9:16"），驱动预览舞台尺寸；缺省 "16:9" */
   aspectRatio?: string;
+  /** 显示字体选择。 */
+  withFont?: boolean;
 }) {
   const [draft, setDraft] = useState<SubtitleStyle>(
     initialValue ?? DEFAULT_SUBTITLE_STYLE
@@ -72,7 +78,7 @@ export function SubtitleStyleDialog({
     >
       <DialogContent className="flex max-h-[88vh] max-w-md flex-col p-0 md:max-w-3xl">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>字幕样式（全片统一）</DialogTitle>
+          <DialogTitle>字幕样式</DialogTitle>
           <DialogDescription className="sr-only">
             设置全片统一的字幕样式，可选从配音识别生成字幕
           </DialogDescription>
@@ -90,7 +96,7 @@ export function SubtitleStyleDialog({
                 <button
                   onClick={handleTranscribe}
                   disabled={transcribing}
-                  className="bg-primary hover:bg-primary/90 flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm disabled:opacity-50"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm disabled:opacity-50"
                 >
                   {transcribing ? (
                     <Loader2 size={15} className="animate-spin" />
@@ -105,10 +111,29 @@ export function SubtitleStyleDialog({
               )}
             </div>
           )}
+          {withFont && (
+            <label className="mb-4 block space-y-1 text-sm">
+              <span className="text-muted-foreground">字体</span>
+              <select
+                value={draft.fontFamily ?? DEFAULT_SUBTITLE_FONT_ID}
+                onChange={(event) =>
+                  setDraft({ ...draft, fontFamily: event.target.value })
+                }
+                className="bg-secondary focus:ring-primary w-full rounded-lg px-3 py-2 focus:ring-2 focus:outline-none"
+              >
+                {SUBTITLE_FONTS.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <SubtitleStylePanel
             value={draft}
             onChange={setDraft}
             previewImageUrl={previewImageUrl}
+            previewVideoUrl={previewVideoUrl}
             aspectRatio={aspectRatio}
             interactive
           />
@@ -116,7 +141,7 @@ export function SubtitleStyleDialog({
         <DialogFooter className="border-border shrink-0 justify-end gap-2 border-t px-5 py-3">
           <button
             onClick={onClose}
-            className="hover:bg-secondary rounded-lg px-4 py-2 text-sm"
+            className="hover:bg-secondary min-h-11 rounded-lg px-4 text-sm"
           >
             取消
           </button>
@@ -125,7 +150,7 @@ export function SubtitleStyleDialog({
               onSave(draft);
               onClose();
             }}
-            className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-11 rounded-lg px-4 text-sm"
           >
             完成
           </button>

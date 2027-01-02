@@ -17,6 +17,7 @@ import {
   linkedBoardAssets,
 } from "./video-board-assets";
 import { assetSetVoice, type AssetSetMember } from "@/lib/assets/sets";
+import { assetImageName } from "@/lib/assets/image-name";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import { assetVoiceDefinition, readAssetVoice } from "@/lib/assets/voice";
 import { assetApprovedForScope, assetHash } from "@/lib/assets/contracts";
@@ -113,7 +114,10 @@ async function assets(
     include: {
       revisions: {
         include: {
-          variants: { include: { media: { orderBy: { createdAt: "desc" } } } },
+          variants: {
+            orderBy: { createdAt: "asc" },
+            include: { media: { orderBy: { createdAt: "desc" } } },
+          },
         },
       },
     },
@@ -124,6 +128,14 @@ async function assets(
     );
     if (!revision || !["character", "location", "prop"].includes(asset.kind))
       return [];
+    const named = {
+      kind: asset.kind as AssetSetMember["kind"],
+      name: asset.name,
+    };
+    const looks = revision.variants.map((variant) => ({
+      ...variant,
+      axes: variant.axes as Record<string, unknown>,
+    }));
     return [
       {
         assetId: asset.id,
@@ -134,8 +146,8 @@ async function assets(
           revision.definition as Record<string, unknown>,
           readAssetVoice(asset.voice)
         ),
-        images: revision.variants.flatMap((variant) => {
-          const axes = variant.axes as Record<string, unknown>;
+        images: looks.flatMap((variant) => {
+          const { axes } = variant;
           const imageLayout =
             asset.kind === "character" && axes.intent === CHARACTER_SHEET_INTENT
               ? CHARACTER_SHEET_INTENT
@@ -145,6 +157,7 @@ async function assets(
             .map((media) => ({
               variantId: variant.id,
               variantName: variant.name,
+              title: assetImageName(named, looks, variant, media),
               mediaId: media.id,
               contentHash: media.contentHash,
               ...(imageLayout && { imageLayout }),
@@ -638,17 +651,40 @@ export async function saveVideoBoardWorkspace(
           );
       }
     }
+    // 改回以前的样子时接着用那一版的编号，按那一版拍的片子就还算数。
+    const hashes = new Map(
+      document.cards.map((card) => [card.id, videoBoardCardInputHash(card)])
+    );
+    const past = await db.$queryRaw<
+      Array<{ cardId: string; version: number; inputHash: string }>
+    >`SELECT "cardId","version","inputHash" FROM "VideoCardRevision"
+      WHERE "boardId"=${projectId} AND "inputHash" = ANY(${[...hashes.values()]}::text[]) ORDER BY "version"`;
+    const reused = new Map(
+      past
+        .filter(
+          // 核过价的重拍按新编号下单，不接着用旧编号。
+          ({ cardId, inputHash }) =>
+            mode !== "revision" && hashes.get(cardId) === inputHash
+        )
+        .map((item) => [item.cardId, item.version])
+    );
+    const latest = new Map(
+      (
+        await db.$queryRaw<
+          Array<{ cardId: string; version: number }>
+        >`SELECT "cardId",MAX("version")::int AS "version" FROM "VideoCardRevision" WHERE "boardId"=${projectId} GROUP BY "cardId"`
+      ).map((item) => [item.cardId, item.version])
+    );
     const nextDocument: VideoBoardDocument = {
       ...document,
       cards: document.cards.map((card) => {
         const old = versions.get(card.id);
-        const inputHash = videoBoardCardInputHash(card);
         return {
           ...card,
           version:
-            old && old.inputHash === inputHash
+            old && old.inputHash === hashes.get(card.id)
               ? old.version
-              : (old?.version ?? 0) + 1,
+              : (reused.get(card.id) ?? (latest.get(card.id) ?? 0) + 1),
         };
       }),
     };
@@ -663,7 +699,11 @@ export async function saveVideoBoardWorkspace(
       const version = card.version!;
       const inputHash = videoBoardCardInputHash(card);
       await db.$executeRaw`INSERT INTO "VideoCard" ("id","boardId","currentVersion","archived") VALUES (${card.id},${projectId},${version},false) ON CONFLICT ("boardId","id") DO UPDATE SET "currentVersion"=EXCLUDED."currentVersion","archived"=false`;
-      if (versions.get(card.id)?.version === version) continue;
+      if (
+        versions.get(card.id)?.version === version ||
+        reused.get(card.id) === version
+      )
+        continue;
       await db.$executeRaw`INSERT INTO "VideoCardRevision" ("boardId","cardId","version","document","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify(card)}::jsonb,${inputHash})`;
       await db.$executeRaw`INSERT INTO "VideoCardInputRevision" ("boardId","cardId","cardVersion","snapshot","issues","inputHash") VALUES (${projectId},${card.id},${version},${JSON.stringify({ references: card.references, muse: card.muse, sourceSceneIds: card.sourceSceneIds, sourceSnapshots: card.sourceSnapshots, occurrences: parseVideoBoardMentions(card.prompt, card.references).occurrences })}::jsonb,${JSON.stringify(issues.filter((issue) => issue.cardId === card.id))}::jsonb,${inputHash})`;
     }

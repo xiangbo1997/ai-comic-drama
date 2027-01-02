@@ -30,6 +30,8 @@ export function WatermarkDialog({
     initialValue ?? DEFAULT_WATERMARK
   );
 
+  const missing = draft.enabled && !draft.imageUrl;
+
   // 组件仅在父级为真时挂载，故恒为打开；关闭统一走 onClose。
   return (
     <Dialog
@@ -40,27 +42,36 @@ export function WatermarkDialog({
     >
       <DialogContent className="flex max-h-[85vh] max-w-md flex-col p-0">
         <DialogHeader className="border-border shrink-0 border-b px-5 py-4 text-left">
-          <DialogTitle>品牌水印 / Logo（全片统一）</DialogTitle>
+          <DialogTitle>水印</DialogTitle>
           <DialogDescription className="sr-only">
-            设置全片统一的品牌水印或 Logo
+            整集都显示的标志
           </DialogDescription>
         </DialogHeader>
         <div className="overflow-y-auto p-5">
           <WatermarkPanel value={draft} onChange={setDraft} />
         </div>
-        <DialogFooter className="border-border shrink-0 justify-end gap-2 border-t px-5 py-3">
+        <DialogFooter className="border-border shrink-0 justify-end gap-2 border-t px-5 py-3 sm:items-center">
+          {missing && (
+            <p
+              role="status"
+              className="text-sm text-amber-700 dark:text-amber-300"
+            >
+              还没选图片。选一张，或者把水印关掉。
+            </p>
+          )}
           <button
             onClick={onClose}
-            className="hover:bg-secondary rounded-lg px-4 py-2 text-sm"
+            className="hover:bg-secondary min-h-11 rounded-lg px-4 text-sm"
           >
             取消
           </button>
           <button
+            disabled={missing}
             onClick={() => {
               onSave(draft);
               onClose();
             }}
-            className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-11 rounded-lg px-4 text-sm disabled:opacity-50"
           >
             完成
           </button>

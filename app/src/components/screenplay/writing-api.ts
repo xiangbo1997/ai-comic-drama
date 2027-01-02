@@ -1,3 +1,6 @@
+import { timingLabel } from "@/lib/creation-duration";
+import { VISUAL_STYLES } from "@/lib/screenplay/visual-styles";
+import { ASPECT_LABELS } from "@/lib/timed-storyboard";
 import { currentReview } from "@/lib/screenplay/contracts";
 import type {
   WritingJobSnapshot,
@@ -54,6 +57,19 @@ export function specificationLabel(settings: WritingSettings): string {
     : spec.medium === "film"
       ? `电影 · ${Math.round(spec.targetRuntimeSeconds / 60)} 分钟 · ${spec.sceneCount} 场`
       : `广告口播 · ${spec.targetSeconds} 秒 · ${spec.segmentCount} 段`;
+}
+/** 整部只定一次的：集数、每集时长、画风、画幅。 */
+export function workLabel(settings: WritingSettings): string {
+  const spec = settings.specification;
+  return [
+    specificationLabel(settings),
+    spec.medium === "short_drama" && `每集${timingLabel(spec)}`,
+    VISUAL_STYLES.find(({ value }) => value === settings.style)?.label ??
+      settings.style,
+    ASPECT_LABELS[settings.aspectRatio],
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 export function unitLabel(settings: WritingSettings): string {
   return settings.specification.medium === "short_drama"

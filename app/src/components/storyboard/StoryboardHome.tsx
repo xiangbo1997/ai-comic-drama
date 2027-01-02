@@ -27,6 +27,7 @@ import type {
   StoryboardWork,
   WorkEpisode,
 } from "@/services/storyboard/works";
+import { workNames } from "@/lib/same-name";
 import { storyboardRequest } from "./storyboard-request";
 
 const endpoint = "/api/timed-storyboard";
@@ -165,6 +166,7 @@ export function StoryboardHome() {
     });
   };
   const works = list.data?.works ?? [];
+  const names = workNames(works);
   // 从别的页面带着作品过来，直接滚到那一部。
   const loaded = !!list.data;
   useEffect(() => {
@@ -214,7 +216,7 @@ export function StoryboardHome() {
               >
                 更多
               </summary>
-              <div className="border-border bg-card absolute right-0 z-10 mt-2 w-60 rounded-xl border p-2 shadow-lg">
+              <div className="border-border bg-card absolute left-0 z-10 mt-2 w-60 rounded-xl border p-2 shadow-lg sm:right-0 sm:left-auto">
                 <button
                   type="button"
                   className="hover:bg-accent block w-full rounded-lg px-3 py-2 text-left text-sm"
@@ -307,6 +309,7 @@ export function StoryboardHome() {
               <WorkCard
                 key={work.id}
                 work={work}
+                title={names.get(work.id)!}
                 pending={pending}
                 onOpen={(episode) => void open(work, episode)}
               />
@@ -383,10 +386,12 @@ export function StoryboardHome() {
 
 function WorkCard({
   work,
+  title,
   pending,
   onOpen,
 }: {
   work: StoryboardWork;
+  title: string;
   pending: string;
   onOpen: (episode: WorkEpisode) => void;
 }) {
@@ -408,9 +413,7 @@ function WorkCard({
       className="border-border bg-card scroll-mt-24 rounded-2xl border p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="min-w-0 text-lg font-semibold break-words">
-          {work.title}
-        </h2>
+        <h2 className="min-w-0 text-lg font-semibold break-words">{title}</h2>
         <p className="text-muted-foreground text-sm">
           做好 {done}/{episodes.length} 集 · {day(work.updatedAt)}
         </p>

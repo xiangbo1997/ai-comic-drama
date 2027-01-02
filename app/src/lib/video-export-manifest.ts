@@ -238,68 +238,50 @@ export function compileVideoExportManifest({
     input?.videoEditVersion !== undefined &&
     input.videoEditVersion !== current.timelineVersion
   )
-    block("timeline_version_changed", "剪辑时间线已更新，请重新导出当前版本。");
+    block("timeline_version_changed", "导出以后又剪过，要重新导出。");
   if (input?.manifestHash && input.manifestHash !== current.manifestHash)
-    block(
-      "manifest_hash_changed",
-      "制作清单已更新，请核对当前镜头后重新导出。"
-    );
+    block("manifest_hash_changed", "导出以后片段变过，看一遍再重新导出。");
   if (
     input?.manifestRevision !== undefined &&
     input.manifestRevision !== current.manifestRevision
   )
-    block(
-      "manifest_revision_changed",
-      "导出引用了旧版制作清单，请重新导出当前版本。"
-    );
+    block("manifest_revision_changed", "导出以后片段变过，要重新导出。");
   if (quality.supersededCount)
     block(
       "quality_review_changed",
-      "导出引用的片段有更新的审核，请复核后重新导出。"
+      "有片段后来又检查过，看一眼结果再重新导出。"
     );
   const stale = blockers.length > 0;
   if (quality.blockingCount > quality.supersededCount)
     block(
       "quality_review_unapproved",
-      "缺少导出时已通过的审核记录，请在质量面板重新核对。"
+      "有片段还没逐项核对过，在“核对传来的视频”或视频页的“逐项核对”里看完再导出。"
     );
   if (coverage && !coverage.complete)
-    block(
-      "coverage_incomplete",
-      "导出未覆盖全部分镜，请补齐缺失镜头后导出整集。"
-    );
-  if (!exportTask) block("missing_export_task", "当前尚未导出，请先导出成片。");
+    block("coverage_incomplete", "还有镜头没放进来，补齐再导出整集。");
+  if (!exportTask) block("missing_export_task", "还没有成片，先导出。");
   else if (state === "unknown")
-    block("unknown_task_status", "无法确认任务状态，请重新读取导出进度。");
+    block("unknown_task_status", "不知道合成到哪了，刷新再看。");
   else if (state === "failed")
-    block("export_failed", "导出失败，请核对任务错误后重试。");
+    block("export_failed", "上次没合成，再导出一次。");
   if (verification?.technicalStatus === "failed")
-    block(
-      "verification_failed",
-      "成片技术检查未通过，请查看检查回执后重新导出。"
-    );
+    block("verification_failed", "成片文件检查出问题，要重新导出。");
   const bound = !!input?.manifestHash && !!input.manifestRevision;
   if (state === "completed") {
     if (!bound)
       block(
         "missing_manifest_binding",
-        "历史导出缺少制作版本或哈希，请重新导出以确认来源。"
+        "这是以前的导出，对不上现在的剪辑，要重新导出。"
       );
     if (!output?.videoUrl)
-      block("missing_output", "任务没有成片地址，请重新导出。");
+      block("missing_output", "没找到成片文件，要重新导出。");
     if (!verification || verification.technicalStatus === "unknown")
-      block(
-        "verification_unknown",
-        "缺少有效的成片技术检查回执，请重新检查文件。"
-      );
+      block("verification_unknown", "成片文件还没检查完，重新导出一次。");
     else if (
       verification.technicalStatus === "passed" &&
       !matchesFile(verification, output?.size)
     )
-      block(
-        "verification_mismatch",
-        "成片与技术回执无法核对，请重新导出并检查文件。"
-      );
+      block("verification_mismatch", "成片和检查结果对不上，要重新导出。");
   }
 
   function deliveryStatus(): VideoExportManifestStatus {

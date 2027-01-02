@@ -52,6 +52,7 @@ import { type CardLine } from "@/lib/title-cards";
 // 有内嵌原声证据时导出可额外校正第二句分界）。
 import {
   buildSubtitleSourceText,
+  canEmphasize,
   splitSubtitleSegments,
   allocateSubtitleWindows,
   resolveMaxCharsPerLine,
@@ -618,8 +619,7 @@ async function generateSubtitleFile(
       const px = Math.round(x * width);
       const py = Math.round(y * height);
       // 金句花字分镜：仅有对白时生效（用 scene.dialogue 判定，旁白不上花字）。
-      const isEmphasis =
-        emphasisSet.has(scene.id) && Boolean(scene.dialogue?.trim());
+      const isEmphasis = emphasisSet.has(scene.id) && canEmphasize(scene);
       // 花字用 Emphasis 样式（大字号），字号随之放大，需按放大后字号折行。
       const effectiveFontSize = isEmphasis
         ? (subtitleStyle?.fontSize ?? 24) * EMPHASIS_STYLE.fontScale
@@ -1377,19 +1377,26 @@ export async function synthesizeVideoToPath<T>(
       endSec: number;
       path: string;
     }[] = [];
-    if (bgm?.enabled && bgm.url) {
+    // 没记情绪的片段分不出段，不能替作者随便配一首。
+    const autoBgm =
+      options.autoBgmSegments !== false &&
+      !bgm?.trackId &&
+      scenes.some(({ emotion }) => emotion);
+    if (bgm?.enabled && (bgm.url || autoBgm)) {
       bgmTotalDuration = timelineDuration;
 
       // ── 先尝试情绪分段（默认开；用户手动选定曲目时尊重其选择，不分段）──
       // 判据用 `!== false`：存量项目无此字段，缺省要落在「已分段」一侧才能
       // 真正修掉「一首铺到尾」，与 ducking 的缺省即开同一套写法。
-      const wantSegments = options.autoBgmSegments !== false && !bgm.trackId;
-      if (wantSegments) {
+      let autoUrl = "";
+      if (autoBgm) {
         const plan = planBgmSegments(
           scenes.map((s) => ({ emotion: s.emotion, isClimax: s.isClimax })),
           buildSceneStarts(timelineDurations),
           timelineDurations
         );
+        // 整集一种情绪时不用换，按这种情绪配一首。
+        autoUrl = pickBgmTrackForCategory(plan[0]?.category, 0)?.url ?? "";
         // 仅 ≥2 段才值得走分段路径（单段与原行为等价，省一次多余下载）
         if (plan.length >= 2) {
           for (let i = 0; i < plan.length; i += 1) {
@@ -1434,7 +1441,7 @@ export async function synthesizeVideoToPath<T>(
       if (preparedBgmSegments.length === 0) {
         try {
           bgmPath = await mediaDownloader(
-            absolutizeUrl(bgm.url),
+            absolutizeUrl(bgm.url || autoUrl),
             "bgm_track.mp3",
             tmpDir
           );

@@ -31,7 +31,7 @@ export const STAGE_STOPS = {
     autoFix: false,
     next: { label: "去看出图结果", href: "/assets" },
   },
-  image_failed: { autoFix: true, next: film("重新核价并继续") },
+  image_failed: { autoFix: true, next: film("重新报价并继续") },
   image_config: {
     autoFix: false,
     next: { label: "去设置图像模型", href: "/settings/ai-models" },

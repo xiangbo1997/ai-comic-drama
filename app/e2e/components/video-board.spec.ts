@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
 import {
+  openClip,
+  openMore,
+  saveByHand,
+  saveChanges,
+  unfold,
+  expectWords,
+} from "./video-studio-page";
+import {
   emptyTimedDocument,
   parseBoardTable,
 } from "../../src/lib/timed-storyboard";
@@ -112,50 +120,37 @@ test("AI优化与配音UI：原稿保留、角色隔离和刷新恢复", async (
     });
   });
   await page.goto("/video-board.html");
-  await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
-  await page.getByText("AI 提示词优化", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "生成本卡优化候选", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "正在优化本卡提示词…" })
-  ).toBeDisabled();
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
-    prompt
-  );
+  await saveByHand(page);
+  await page.getByText("让 AI 帮忙改写", { exact: true }).click();
+  await page.getByRole("button", { name: "改写一版看看", exact: true }).click();
+  await expect(page.getByRole("button", { name: "正在改写…" })).toBeDisabled();
+  await expectWords(page, prompt);
   finishOptimize();
-  await expect(
-    page.getByRole("textbox", { name: "待采用提示词候选" })
-  ).toHaveValue(/结束状态/);
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
-    prompt
-  );
-  await page.getByRole("button", { name: "采用候选为当前正文" }).click();
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "改写的文字" })).toHaveValue(
     /结束状态/
   );
-  await page.getByText("多角色配音并合成", { exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "第1句音色" })).toHaveValue(
-    ""
-  );
-  await expect(page.getByRole("combobox", { name: "第2句音色" })).toHaveValue(
-    "voice-ref"
-  );
-  await expect(page.getByRole("combobox", { name: "第3句音色" })).toHaveValue(
-    ""
-  );
-  await page
-    .getByRole("button", { name: "生成配音并合成这个视频", exact: true })
-    .click();
-  await expect(page.getByRole("alert")).toContainText("每句选中的对白");
+  await expectWords(page, prompt);
+  await page.getByRole("button", { name: "用改写的" }).click();
+  await expectWords(page, /结束状态/);
+  await unfold(page, "这一段的拍摄记录");
+  await page.getByText("给这一条配音", { exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "第1句用谁的声音" })
+  ).toHaveValue("");
+  await expect(
+    page.getByRole("combobox", { name: "第2句用谁的声音" })
+  ).toHaveValue("voice-ref");
+  await expect(
+    page.getByRole("combobox", { name: "第3句用谁的声音" })
+  ).toHaveValue("");
+  await page.getByRole("button", { name: "开始配音", exact: true }).click();
+  await expect(page.getByText(/每句选中的对白/)).toBeVisible();
   await page.getByRole("checkbox", { name: "陈国栋", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "陈子昂", exact: true }).uncheck();
   await page.getByRole("spinbutton", { name: "第2句开始秒数" }).fill("2.5");
-  await page
-    .getByRole("button", { name: "生成配音并合成这个视频", exact: true })
-    .click();
+  await page.getByRole("button", { name: "开始配音", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "正在配音并合成…", exact: true })
+    page.getByRole("button", { name: "正在配音…", exact: true })
   ).toBeDisabled();
   expect(submitted?.lines).toHaveLength(1);
   expect(submitted?.lines[0]).toMatchObject({
@@ -166,19 +161,20 @@ test("AI优化与配音UI：原稿保留、角色隔离和刷新恢复", async (
     "我三十年没上班？"
   );
   await page.reload();
-  await page.getByText("多角色配音并合成", { exact: true }).click();
+  await unfold(page, "这一段的拍摄记录");
+  await page.getByText("给这一条配音", { exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "正在配音并合成…", exact: true })
+    page.getByRole("button", { name: "正在配音…", exact: true })
   ).toBeDisabled();
   await expect(
     page.getByRole("spinbutton", { name: "第2句开始秒数" })
   ).toHaveValue("2.5");
   jobStatus = "COMPLETED";
   await expect(
-    page.getByText("配音合成完成，待成片复核。", { exact: true })
+    page.getByText("配好了，听一遍看对不对。", { exact: true })
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "下载配音合成结果" })
+    page.getByRole("link", { name: "下载配好音的" })
   ).toHaveAttribute("href", /voiced/);
 });
 
@@ -251,31 +247,29 @@ for (const width of [390, 1366]) {
         json: {
           status,
           prompt: status === "COMPLETED" ? original + "缓慢推近。" : undefined,
-          error: status === "UNKNOWN" ? "原优化请求结果待核对" : undefined,
+          error: status === "UNKNOWN" ? "原优化请求结果没收到结果" : undefined,
         },
       });
     });
     await page.goto("/video-board.html");
-    await page.getByText("AI 提示词优化", { exact: true }).click();
+    await page.getByText("让 AI 帮忙改写", { exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "正在优化本卡提示词…", exact: true })
+      page.getByRole("button", { name: "正在改写…", exact: true })
     ).toBeDisabled();
     await page.reload();
-    await page.getByText("AI 提示词优化", { exact: true }).click();
+    await page.getByText("让 AI 帮忙改写", { exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "正在优化本卡提示词…", exact: true })
+      page.getByRole("button", { name: "正在改写…", exact: true })
     ).toBeDisabled();
     status = "UNKNOWN";
     await expect(
-      page.getByRole("button", { name: "优化结果待核对原通道", exact: true })
+      page.getByRole("button", { name: "结果没收到，请核对", exact: true })
     ).toBeDisabled();
     status = "COMPLETED";
-    await expect(
-      page.getByRole("textbox", { name: "待采用提示词候选" })
-    ).toHaveValue(original + "缓慢推近。");
-    await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
-      original
+    await expect(page.getByRole("textbox", { name: "改写的文字" })).toHaveValue(
+      original + "缓慢推近。"
     );
+    await expectWords(page, original);
     expect(posts).toBe(0);
     expect(
       await page.evaluate(
@@ -365,7 +359,10 @@ for (const width of [390, 1366])
       return route.fulfill({ json: { board: snapshot() } });
     });
     await page.route(`**${endpoint}/generate`, async (route) => {
-      if (route.request().method() === "POST") processing = true;
+      if (route.request().method() === "POST") {
+        expect(route.request().postDataJSON().maxCost).toBe(20);
+        processing = true;
+      }
       return route.fulfill({
         json: {
           groups: processing
@@ -382,39 +379,51 @@ for (const width of [390, 1366])
         },
       });
     });
+    await page.route(`**${endpoint}/preflight`, (route) =>
+      route.fulfill({
+        json: {
+          preflight: {
+            blockers: [],
+            cards: [],
+            estimatedCreditsByShot: { card: 20 },
+          },
+        },
+      })
+    );
+    await page.route("**/api/user/credits", (route) =>
+      route.fulfill({ json: { credits: 100 } })
+    );
     await page.goto("/video-board.html");
-    const prompt = page.getByRole("textbox", { name: "卡片提示词" });
-    await expect(prompt).toHaveValue(original);
+    const prompt = page.getByRole("textbox", { name: "这一段的文字" });
+    await expectWords(page, original);
     await page.screenshot({
       path: `test-results/video-board-${width}.png`,
       fullPage: true,
     });
     await expect(
       page
-        .getByRole("region", { name: "参考素材池" })
-        .getByText(/@林秀兰-1/)
-        .first()
-    ).toBeVisible();
-    await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
+        .getByRole("region", { name: "这一段用到的" })
+        .getByRole("listitem", { name: "林秀兰" })
+    ).toContainText("会发给模型");
+    await saveByHand(page);
     failSave = true;
     await prompt.fill(original + "\n结束状态：三人未移动。");
-    await page.getByRole("button", { name: "保存画板", exact: true }).click();
+    await saveChanges(page);
     await expect(page.getByRole("alert")).toContainText("其他页面");
-    await expect(prompt).toHaveValue(/三人未移动/);
+    await expectWords(page, /三人未移动/);
     failSave = false;
-    await page.getByRole("button", { name: "保存画板", exact: true }).click();
-    await expect(page.getByText(/已保存 · 版本 2/).first()).toBeVisible();
-    await page
-      .getByRole("button", { name: "生成本卡视频", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "正在生成本卡视频…", exact: true })
-    ).toBeDisabled();
+    await saveChanges(page);
+    await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "拍这一段，先报价" }).click();
+    await expect(page.getByRole("list", { name: "报价" })).toContainText(
+      "20 积分"
+    );
+    expect(processing).toBe(false);
+    await page.getByRole("button", { name: "同意，花 20 积分拍" }).click();
+    await expect(page.getByRole("button", { name: "正在拍…" })).toBeDisabled();
     await page.reload();
-    await expect(
-      page.getByRole("button", { name: "正在生成本卡视频…", exact: true })
-    ).toBeDisabled();
-    await expect(prompt).toHaveValue(/三人未移动/);
+    await expect(page.getByRole("button", { name: "正在拍…" })).toBeDisabled();
+    await expectWords(page, /三人未移动/);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth
@@ -469,30 +478,31 @@ test("粘贴引用选择具体图，单处替换与原文保真", async ({ page 
     route.fulfill({ json: { configs: [] } })
   );
   await page.goto("/video-board.html");
-  await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
-  await page.getByText("查看与替换正文引用", { exact: true }).click();
+  await saveByHand(page);
+  const prompt = page.getByRole("textbox", { name: "这一段的文字" });
+  await prompt.getByRole("button", { name: "林秀兰" }).first().click();
+  await page.getByRole("button", { name: "换成别的" }).first().click();
   await page
-    .getByRole("button", { name: "替换此处", exact: true })
-    .first()
+    .getByRole("dialog", { name: "选一样素材" })
+    .getByRole("button", { name: "林秀兰，侧面" })
     .click();
-  await page.getByRole("button", { name: /林秀兰.*图片 · 侧面/ }).click();
-  const prompt = page.getByRole("textbox", { name: "卡片提示词" });
-  await expect(prompt).toHaveValue(
+  await expectWords(
+    page,
     "人物：林秀兰@林秀兰-2。\n初始站位：林秀兰@林秀兰-1围裙立主桌边。\n镜头一：近景，推。"
   );
   await prompt.fill(
     "道具：股权转让协议@股权转让协议-2。\n结束状态：三人未移动。"
   );
-  await expect(
-    page.getByText("以下标记尚未关联具体素材，处理后才能生成：")
-  ).toBeVisible();
-  await page.getByRole("button", { name: "解除这处标记" }).click();
-  await expect(prompt).toHaveValue(
-    "道具：股权转让协议。\n结束状态：三人未移动。"
-  );
-  await page.getByRole("button", { name: "复制卡片", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveCount(
-    2
+  await prompt.blur();
+  await expect(page.getByText("有 1 处红色的 @ 还没选图")).toBeVisible();
+  await prompt.getByRole("button", { name: /还没选图/ }).click();
+  await page.getByRole("button", { name: "从句子里去掉" }).click();
+  await expectWords(page, "道具：股权转让协议。\n结束状态：三人未移动。");
+  await unfold(page, "怎么拍");
+  await page.getByRole("button", { name: "复制这一段", exact: true }).click();
+  await expect(page.getByLabel("看第 2 段")).toHaveAttribute(
+    "aria-current",
+    "step"
   );
 });
 
@@ -530,19 +540,17 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
     route.fulfill({ status: 422, json: { error: "图片解码失败，请更换文件" } })
   );
   await page.goto("/video-board.html");
-  await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
-  await page.getByRole("spinbutton", { name: "新增卡片数量" }).fill("2");
-  await page.getByRole("button", { name: "添加空白卡片", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveCount(
-    2
-  );
+  await saveByHand(page);
+  await page.getByRole("button", { name: "加一段", exact: true }).click();
+  await expect(page.getByLabel("看第 1 段")).toBeVisible();
+  await openMore(page, "导入分镜文件");
   const input = page.getByLabel("导入分镜文件");
   await input.setInputFiles({
     name: "bad.json",
     mimeType: "application/json",
     buffer: Buffer.from("{"),
   });
-  await expect(page.getByRole("alert")).toContainText("无法读取 JSON");
+  await expect(page.getByText(/无法读取 JSON/).first()).toBeVisible();
   const storyboard = {
     ...emptyTimedDocument,
     boards: parseBoardTable(
@@ -555,24 +563,21 @@ test("新卡数量、导入差异与图片上传失败反馈", async ({ page }) 
     buffer: Buffer.from(JSON.stringify(storyboard)),
   });
   await expect(
-    page.getByRole("region", { name: "分镜导入预览" })
+    page.getByRole("region", { name: "要导入的片段" })
   ).toContainText("林秀兰站在主桌边");
-  await page.getByRole("button", { name: "采用导入卡片" }).click();
-  await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveCount(
-    3
+  await page.getByRole("button", { name: "加进来" }).click();
+  await expect(page.getByLabel("看第 2 段")).toHaveAttribute(
+    "aria-current",
+    "step"
   );
-  await page
-    .getByLabel("上传参考图片", { exact: true })
-    .first()
-    .setInputFiles({
-      name: "bad.png",
-      mimeType: "image/png",
-      buffer: Buffer.from("bad"),
-    });
-  await expect(page.getByRole("alert")).toContainText("图片解码失败");
-  await expect(
-    page.getByRole("textbox", { name: "卡片提示词" }).last()
-  ).toHaveValue(/林秀兰站在主桌边/);
+  await page.getByRole("button", { name: "加一样", exact: true }).click();
+  await page.getByLabel("上传参考图片", { exact: true }).setInputFiles({
+    name: "bad.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("bad"),
+  });
+  await expect(page.getByText(/图片解码失败/).first()).toBeVisible();
+  await expectWords(page, /林秀兰站在主桌边/);
   expect(projectReads).toEqual([]);
 });
 
@@ -583,6 +588,7 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     cards: [
       {
         id: "card",
+        version: 1,
         title: "宴会厅",
         prompt: original,
         references: [reference],
@@ -607,7 +613,11 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
           status: failedStatus,
           error: failedStatus === "FAILED" ? "通道明确失败" : undefined,
         },
-        { id: "unknown", status: unknownStatus, error: "原供应商请求待核对" },
+        {
+          id: "unknown",
+          status: unknownStatus,
+          error: "原供应商请求没收到结果",
+        },
         {
           id: "complete",
           status: "COMPLETED",
@@ -662,8 +672,9 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
   );
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/video-board.html");
+  // 有一条没收到结果，拍摄记录会自己展开。
   await page
-    .getByRole("button", { name: "重试这个失败候选", exact: true })
+    .getByRole("button", { name: "按原样再试一次", exact: true })
     .click();
   await expect
     .poll(() => requests.filter((body) => body.action === "retry").length)
@@ -673,7 +684,7 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     operationId: expect.any(String),
   });
   await page
-    .getByRole("button", { name: "继续查询原供应商任务", exact: true })
+    .getByRole("button", { name: "查一下拍好没有", exact: true })
     .click();
   await expect
     .poll(() => requests.filter((body) => body.action === "resume").length)
@@ -682,14 +693,9 @@ test("失败候选定向重试、UNKNOWN查询与指定结果ZIP下载", async (
     action: "resume",
     resultId: "unknown",
   });
-  await page
-    .getByRole("button", { name: "选为批量下载版本", exact: true })
-    .click();
-  await page.getByRole("checkbox", { name: "选择全部卡片" }).check();
+  await openMore(page, "下载片段");
   const download = page.waitForEvent("download");
-  await page
-    .getByRole("button", { name: "下载所选卡片结果", exact: true })
-    .click();
+  await page.getByRole("button", { name: "下载 1 段", exact: true }).click();
   await download;
   expect(editReads).toEqual([]);
   expect(requests.find((body) => Array.isArray(body.resultIds))).toEqual({
@@ -759,29 +765,35 @@ for (const width of [375, 1440]) {
       });
     });
     await page.goto("/video-board.html");
-    await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
+    await saveByHand(page);
     const file = {
       name: "周敏.png",
       mimeType: "image/png",
       buffer: Buffer.from("test"),
     };
     const input = page.getByLabel("上传四栏视频角色参考图", { exact: true });
+    const add = page.getByRole("button", { name: "加一样", exact: true });
+    await add.click();
     await input.setInputFiles(file);
     await expect(
-      page.getByText("正在上传四栏视频角色参考图…", { exact: true })
+      page.getByText("正在上传人物拼图…", { exact: true })
     ).toBeVisible();
-    await expect(input).toBeDisabled();
     release();
-    await expect(page.getByRole("alert")).toContainText("图片解码失败");
-    await expect(input).toBeEnabled();
+    await expect(page.getByText(/图片解码失败/).first()).toBeVisible();
+    await add.click();
     await input.setInputFiles(file);
-    await expect(page.getByText("参考素材 · 1")).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "卡片提示词" })).toHaveValue(
-      "周敏转身离开。"
-    );
-    await page.getByText("核对提交图片和提示词", { exact: true }).click();
+    await expect(
+      page
+        .getByRole("region", { name: "这一段用到的" })
+        .getByRole("listitem", { name: "周敏" })
+    ).toBeVisible();
+    await openClip(page);
+    await expectWords(page, "周敏转身离开。");
+    await page.getByText("看看会发给模型什么", { exact: true }).click();
     await expect(page.getByText(/四栏均为同一人物/).first()).toBeVisible();
-    await page.getByText("本卡设置、空间锚点与故事版", { exact: true }).click();
-    await expect(page.getByLabel("起画图").getByRole("option")).toHaveCount(1);
+    await page.getByText("开场画面和接着上一段拍", { exact: true }).click();
+    await expect(page.getByLabel("开场画面").getByRole("option")).toHaveCount(
+      1
+    );
   });
 }

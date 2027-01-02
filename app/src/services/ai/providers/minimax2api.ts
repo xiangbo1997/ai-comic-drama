@@ -58,7 +58,7 @@ function payload(options: VideoGenerationOptions, config: AIServiceConfig) {
     ["minimax-h3-max", "minimax-hailuo-2-3"].includes(config.model) &&
     refs.length
   )
-    throw new Error("当前模型不支持普通参考图，请选择H3或仅提供首尾帧");
+    throw new Error("这个模型只收开场画面，要用多张参考图请换 H3");
   if (config.model === "minimax-hailuo-2-3" && options.lastFrameImage)
     throw new Error("Hailuo 2.3不支持尾帧");
   if (options.lastFrameImage && !first)

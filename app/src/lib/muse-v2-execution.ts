@@ -41,6 +41,8 @@ export function compilePilotExecution(
     )
   )
     return { result, seconds };
+  if (card.promptEdited)
+    return { result, seconds, submissionPrompt: compiled.submissionPrompt };
   if (card.generationPlan?.shootingUnit) {
     if (seconds > 10) throw Error("表演需要拆分后才能拍摄");
     return { result, seconds, submissionPrompt: compiled.submissionPrompt };

@@ -9,7 +9,7 @@ export const replicateImage: ImageProvider = {
     const signal = requestOptions?.signal;
     if (!config.apiKey || !config.apiKey.trim()) {
       throw new Error(
-        "Replicate API Key 未配置或为空。请前往「设置 > AI 模型配置 > 图像生成」补全 Replicate Provider 的 API Key。"
+        "Replicate API Key 未配置或为空。请前往「模型配置 > 图片」补全 Replicate Provider 的 API Key。"
       );
     }
 

@@ -74,7 +74,8 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 分镜设置 | 拍法、节奏、每段时长、每集时长、画幅、灯光、运镜、导演说明和附加规则。画风跟着剧本走，这里只显示 |
+| 怎么拆 | 每段视频最长几秒、节奏、画幅、文字模型和默认视频模型，放在“生成这集分镜”下面，重做时也在旁边。改了直接生成，会一起保存 |
+| 分镜设置 | 拍法、故事类型、每集时长、灯光、运镜、导演说明和附加规则。画风跟着剧本走，这里只显示剧本现在的值。剧本改了画幅或每集时长时，页面提醒，点一下改成一样，现有镜头不动 |
 | 重做这一集 | 用文字模型重拆，或按规则重排。先看结果再换 |
 | 一次做多集 | 只在一份分镜有多集时出现 |
 | 历史版本 | 列出每一版，直接点“换回”，或和现在这版比 |
@@ -253,8 +254,6 @@ Agent 用的是同一份分镜和同一套服务。拆分镜、改镜头沿用�
 | `/api/timed-storyboard` | POST | `save`、`zip`、`direct`、`direct-batch`、`control-batch`、`prepare-screenplay`、`prepare-video-board` |
 | `/api/timed-storyboard/sources` | GET | 可导入的剧本和项目来源 |
 | `/api/projects/[id]/storyboard-import` | GET POST | 把分镜写入项目镜头，读取提示词预览 |
-| `/api/projects/[id]/storyboard-segment-video` | GET POST | 多镜合成一段视频 |
-| `/api/projects/[id]/storyboard-segment-video/optimize` | POST | 生成提示词候选，不覆盖原稿 |
 
 ## 代码
 

@@ -79,8 +79,8 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
   return (
     <div className="space-y-4">
       {/* 启用开关 */}
-      <label className="flex cursor-pointer items-center justify-between">
-        <span className="text-sm font-medium">启用品牌水印</span>
+      <label className="flex min-h-11 cursor-pointer items-center justify-between">
+        <span className="text-sm font-medium">加水印</span>
         <button
           type="button"
           role="switch"
@@ -104,7 +104,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
           {/* Logo 上传区 */}
           <div>
             <label className="text-muted-foreground mb-1 block text-sm">
-              品牌 Logo
+              标志图片
             </label>
             <div className="flex items-center gap-3">
               {/* 缩略图预览 */}
@@ -112,7 +112,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
                 {value.imageUrl ? (
                   <img
                     src={value.imageUrl}
-                    alt="水印 Logo"
+                    alt="水印"
                     className="h-full w-full object-contain"
                   />
                 ) : (
@@ -133,10 +133,10 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
                   ) : (
                     <Upload size={14} />
                   )}
-                  {uploading ? "上传中..." : "选择图片"}
+                  {uploading ? "正在传…" : "选图片"}
                 </button>
                 <span className="text-muted-foreground text-xs">
-                  支持 PNG / JPEG，建议透明背景 PNG
+                  支持 PNG 和 JPEG，透明底的 PNG 最好
                 </span>
               </div>
             </div>
@@ -170,7 +170,7 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
                   );
                   if (!opt) {
                     // 空格占位（保持九宫格结构）
-                    return <div key={`${row}-${col}`} className="h-8 w-8" />;
+                    return <div key={`${row}-${col}`} className="h-10 w-12" />;
                   }
                   const active = value.position === opt.value;
                   return (
@@ -181,13 +181,13 @@ export function WatermarkPanel({ value, onChange }: WatermarkPanelProps) {
                       onClick={() =>
                         onChange({ ...value, position: opt.value })
                       }
-                      className={`h-8 w-8 rounded-md text-xs font-medium transition-colors ${
+                      className={`h-10 w-12 rounded-md text-xs font-medium transition-colors ${
                         active
                           ? "bg-primary text-primary-foreground"
                           : "hover:bg-border text-muted-foreground"
                       }`}
                     >
-                      {opt.label.slice(0, 1)}
+                      {opt.label}
                     </button>
                   );
                 })

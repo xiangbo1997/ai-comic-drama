@@ -749,7 +749,7 @@ export default function CharacterLibrary({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            className="border-border hover:bg-secondary rounded-lg border px-4 py-2"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 font-medium"
             href={assetLibraryHref("character", {
               view: "looks",
               projectId: initialProjectId,
@@ -766,7 +766,7 @@ export default function CharacterLibrary({
           </button>
           <button
             onClick={() => setShowCreateModal(true)}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-2 rounded-lg px-4 py-2 font-medium transition"
+            className="border-border text-foreground hover:bg-secondary flex items-center gap-2 rounded-lg border px-4 py-2 transition"
           >
             <Plus size={20} />
             创建角色
@@ -808,16 +808,9 @@ export default function CharacterLibrary({
           <h2 className="text-foreground mb-2 text-xl font-semibold">
             还没有角色
           </h2>
-          <p className="text-muted-foreground mb-6">
+          <p className="text-muted-foreground">
             新戏的人物在“素材”里会按剧本自动列出来，不用在这里建。
           </p>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-6 py-3 font-medium transition"
-          >
-            <Plus size={20} />
-            创建角色
-          </button>
         </div>
       )}
 

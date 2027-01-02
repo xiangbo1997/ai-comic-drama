@@ -6,6 +6,7 @@
  * 都是纯展示组件（数据由详情页注入），拆出来让页面主体只负责编排动作与状态。
  */
 
+import { ORDER_STATUS_LABELS, TYPE_LABELS, actionLabel } from "../../labels";
 import { DataTable, type DataTableColumn } from "../../components/DataTable";
 import {
   formatDateTime,
@@ -69,7 +70,11 @@ const TRANSACTION_COLUMNS: DataTableColumn<AdminCreditTransaction>[] = [
       </span>
     ),
   },
-  { key: "type", header: "类型", render: (row) => row.type },
+  {
+    key: "type",
+    header: "类型",
+    render: (row) => TYPE_LABELS[row.type] ?? row.type,
+  },
   {
     key: "delta",
     header: "变动",
@@ -166,7 +171,7 @@ const ORDER_COLUMNS: DataTableColumn<AdminUserOrder>[] = [
             : "text-muted-foreground text-xs"
         }
       >
-        {row.status}
+        {ORDER_STATUS_LABELS[row.status] ?? row.status}
       </span>
     ),
   },
@@ -214,7 +219,7 @@ const AUDIT_COLUMNS: DataTableColumn<AdminUserAuditLog>[] = [
     header: "动作",
     render: (row) => (
       <code className="bg-secondary/60 rounded px-1.5 py-0.5 font-mono text-[11px]">
-        {row.action}
+        {actionLabel(row.action)}
       </code>
     ),
   },

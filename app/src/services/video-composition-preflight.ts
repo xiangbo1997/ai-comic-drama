@@ -61,8 +61,8 @@ export async function readVideoBoardPreflight(
   if (requested && selectedCards.length !== requested.size) {
     globalIssues.push({
       code: "SCOPE_INVALID",
-      message: "视频试点范围中的镜头已变化，请重新读取当前画板。",
-      action: "重新打开本集视频画板",
+      message: "片段刚变过，请刷新页面再试。",
+      action: "刷新页面",
     });
   }
   try {

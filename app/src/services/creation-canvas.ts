@@ -218,7 +218,7 @@ export function readCanvasDocument(answer: string) {
           style: field("美术风格") ?? "沿用讨论稿设定",
           audience: field("目标观众"),
           seconds: Number(duration[1]) * (duration[2] === "分钟" ? 60 : 1),
-          aspectRatio: field("画面比例")?.match(/(?:9:16|16:9)/u)?.[0],
+          aspectRatio: field("画面比例")?.match(/(?:9:16|16:9|1:1)/u)?.[0],
         },
         text: script.body,
         assets,

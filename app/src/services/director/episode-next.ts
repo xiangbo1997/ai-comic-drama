@@ -14,7 +14,14 @@ import { currentReview } from "@/lib/screenplay/contracts";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { readDirectorRuns } from "../director-run-store";
 import { imagesMade } from "./asset-images";
-import { boardHref, listOf, scriptsOf, type DirectorGoal } from "./goal-store";
+import { episodeVideos } from "./episode-film";
+import {
+  boardHref,
+  goalName,
+  listOf,
+  scriptsOf,
+  type DirectorGoal,
+} from "./goal-store";
 import { available, directorId, readRecord } from "./plan";
 
 export type EpisodeStage =
@@ -32,6 +39,11 @@ export type EpisodeProgress = {
   stage: EpisodeStage;
   missing?: string[];
   href?: string;
+  /** 合成好的成片。changed 表示之后又改过剪辑。 */
+  film?: { url?: string; changed: boolean };
+  /** 已经开拍时，片段在哪看，存在哪个项目。 */
+  video?: string;
+  projectId?: string;
 };
 
 export const scriptUsable = (draft: WritingSnapshot, revisionId: string) =>
@@ -63,6 +75,7 @@ export async function episodeProgress(
           AND plan->>'revisionId'=ANY(${[...saved.values()]}::text[])
         ORDER BY "createdAt" DESC,id`
     : [];
+  const videos = await episodeVideos(userId, [...saved.values()]);
   const films = await readDirectorRuns(
     userId,
     deliveries.filter((d) => d.full).map((d) => d.id)
@@ -74,10 +87,30 @@ export async function episodeProgress(
         revisionId,
         href: boardHref({ episode, revisionId }),
       };
-      if (!scriptUsable(draft, revisionId)) return { ...base, stage: "script" };
       const board = saved.get("standalone:script-" + revisionId);
+      // 作者没点检查就自己拆了分镜，等于已经用了这版正文。
+      if (!board && !scriptUsable(draft, revisionId))
+        return { ...base, stage: "script" };
       if (!board) return { ...base, stage: "storyboard" };
       const mine = deliveries.filter((d) => d.board === board);
+      // 作者在视频页、剪辑页自己做的也算（文档 F0.12）。
+      const video = videos.get(board);
+      const projectId = mine[0]?.projectId ?? video?.projectId;
+      const shot = projectId &&
+        (mine.length || video?.started) && {
+          video: "/video-generation/" + encodeURIComponent(projectId),
+          projectId,
+        };
+      const done = {
+        ...base,
+        ...shot,
+        stage: "done" as const,
+        ...(projectId && {
+          href: `/video-edit/${encodeURIComponent(projectId)}?view=film`,
+        }),
+        ...(video?.film && { film: video.film }),
+      };
+      if (video?.film && !mine.length) return done;
       if (
         films.some(
           (f) =>
@@ -87,13 +120,9 @@ export async function episodeProgress(
               (f.consent && f.film))
         )
       )
-        return { ...base, stage: "done" };
-      if (mine.length)
-        return {
-          ...base,
-          stage: "shooting",
-          href: "/video-generation/" + encodeURIComponent(mine[0].projectId),
-        };
+        return done;
+      if (shot)
+        return { ...base, ...shot, stage: "shooting", href: shot.video };
       const list = await listOf(userId, draft.id, episode).catch(
         () => undefined
       );
@@ -151,8 +180,8 @@ function goalNotice(goal: DirectorGoal, notice?: string): AgentWritingNotice {
       title:
         quote.stage === "refs"
           ? `等你确认第 ${quote.episode} 集参考图`
-          : quote.episode || goal.only
-            ? `等你确认第 ${quote.episode || goal.only} 集的花费`
+          : quote.episode || goalName(goal)
+            ? `等你确认${quote.episode ? `第 ${quote.episode} 集` : goalName(goal)}的花费`
             : "等你确认花费",
       text: "明细在对话的报价里。同意之前不扣积分。",
       options: [
@@ -174,7 +203,7 @@ function goalNotice(goal: DirectorGoal, notice?: string): AgentWritingNotice {
           : button("先不做", "停在这里，已有内容都保留。", stopSpending),
       ],
     };
-  const name = goal.only ? `第 ${goal.only} 集` : "";
+  const name = goalName(goal);
   if (goal.waiting)
     return {
       stage: "script",
@@ -220,9 +249,7 @@ export function productionNotice(
       rest,
       stage: "script",
       title: `第 ${last.episode} 集已做完`,
-      text: next
-        ? "看过成片后，可以接着做下一集。"
-        : "成片在审片与剪辑里，可以观看和下载。",
+      text: next ? "看过成片后，可以接着做下一集。" : "成片可以观看和下载。",
       options: next
         ? [
             button(
@@ -234,8 +261,8 @@ export function productionNotice(
         : [
             {
               label: "查看成片",
-              hint: "打开审片与剪辑。",
-              href: "/video-edit",
+              hint: "可以观看、下载，也能接着剪。",
+              href: last.href ?? "/video-edit",
             },
           ],
     };
@@ -358,6 +385,30 @@ export function storyboardNotice(
   };
 }
 
+/** “各集进度”，没写的集也列出来（文档 F0.12）。 */
+export function episodeRows(
+  progress: EpisodeProgress[],
+  draft: Pick<WritingSnapshot, "id" | "units">
+): AgentWritingNotice["episodes"] {
+  return draft.units.map(({ key, order, title }) => {
+    const now = progress.find((e) => e.episode === order);
+    const stage = now?.stage ?? "script";
+    return {
+      episode: order,
+      title,
+      stage,
+      ...(now && { written: true }),
+      href:
+        stage === "script"
+          ? `/screenplays/${encodeURIComponent(draft.id)}?stage=${now ? "review" : "script"}&unit=${encodeURIComponent(key)}`
+          : now!.href!,
+      ...(now?.missing?.length && { missing: now.missing.length }),
+      ...(now?.film && { film: now.film }),
+      ...(now?.video && { video: now.video, projectId: now.projectId }),
+    };
+  });
+}
+
 /** 页面进度线用的当前一集：先看做到一半的，再看下一集，都做完时看最后一集。 */
 export function episodeWork(
   progress: EpisodeProgress[],
@@ -387,6 +438,8 @@ export async function productionStep(
     : {};
   return {
     work: episodeWork(progress, draft.units.length),
+    episodes: episodeRows(progress, draft),
+    making: !!goal,
     next: productionNotice(progress, draft.units.length, goal, notice),
     start: storyboardNotice(progress),
   };

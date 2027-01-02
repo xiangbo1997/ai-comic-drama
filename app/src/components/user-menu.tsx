@@ -31,7 +31,7 @@ export function UserMenu() {
     return (
       <Link
         href="/login"
-        className="bg-primary hover:bg-primary/90 rounded-lg px-4 py-2 text-sm font-medium transition"
+        className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm font-medium transition"
       >
         登录
       </Link>

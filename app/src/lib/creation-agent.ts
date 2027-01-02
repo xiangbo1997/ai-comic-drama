@@ -21,7 +21,7 @@ export const CreationBriefZ = z.object({
   requirements: z.string().trim().min(10).max(30_000),
   audience: z.string().trim().min(1).max(100).default("大众现实向"),
   style: z.string().trim().min(1).max(100).default("anime"),
-  aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
+  aspectRatio: z.enum(["9:16", "16:9", "1:1"]).default("9:16"),
   /** 默认保留生活化对白，只有作者明确要求默剧时才关闭。 */
   dialogueMode: z.enum(["normal", "sparse", "silent"]).default("normal"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
@@ -36,7 +36,7 @@ export const CreationBriefDraftZ = z.object({
   requirements: z.string().trim().max(30_000).default(""),
   audience: z.string().trim().max(100).default("大众现实向"),
   style: z.string().trim().max(100).default("anime"),
-  aspectRatio: z.enum(["9:16", "16:9"]).default("9:16"),
+  aspectRatio: z.enum(["9:16", "16:9", "1:1"]).default("9:16"),
   dialogueMode: z.enum(["normal", "sparse", "silent"]).default("normal"),
   episodeCount: z.number().int().min(1).max(MAX_CREATION_EPISODES).default(1),
   secondsRange: SecondsRangeZ.optional(),
@@ -64,6 +64,8 @@ export type CreationBrief = Omit<
 };
 export type CreationMessage = { role: "user" | "assistant"; content: string };
 export type CreationRun = {
+  /** 作者自己写好的剧本，从剧本页打开到 Agent 创作。 */
+  linked?: boolean;
   clipSec?: number;
   id: string;
   status:

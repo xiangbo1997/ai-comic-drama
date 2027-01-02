@@ -169,7 +169,7 @@ export async function generateStartFrame(input: {
   if (!config) throw Error("起画图配置不存在");
   const compiled = compileStartFrame(card, refs, config);
   if (compiled.inputHash !== plan.hash || compiled.model !== plan.model)
-    throw Error("起画图配置已变化，请重新核价");
+    throw Error("起画图配置已变化，请重新报价");
   if (!(await contentSafetyMiddleware(compiled.prompt, "image")).safe)
     throw Error("起画图未通过内容检查");
   const images = await Promise.all(

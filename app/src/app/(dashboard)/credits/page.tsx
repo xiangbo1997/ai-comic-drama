@@ -10,19 +10,20 @@ import {
   fetchInviteInfo,
   doCheckin,
   fetchPaymentMethods,
+  fetchPrices,
   createPayment,
   checkOrderStatus,
   type SelectedProduct,
   type PaymentResult,
 } from "./components/constants";
-import { CurrentCreditsCard } from "./components/CurrentCreditsCard";
-import { CheckinCard } from "./components/CheckinCard";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { BalanceCard } from "./components/BalanceCard";
+import { PriceList } from "./components/PriceList";
 import { CreditTransactionsCard } from "./components/CreditTransactionsCard";
 import { MembershipCard } from "./components/MembershipCard";
 import { RecentOrdersCard } from "./components/RecentOrdersCard";
 import { InviteCard } from "./components/InviteCard";
 import { PurchaseSection } from "./components/PurchaseSection";
-import { BenefitsFaq } from "./components/BenefitsFaq";
 import { PaymentModal } from "./components/PaymentModal";
 
 export default function CreditsPage() {
@@ -35,7 +36,12 @@ export default function CreditsPage() {
   const [paymentResult, setPaymentResult] = useState<PaymentResult | null>(
     null
   );
-  const [pollingOrder, setPollingOrder] = useState<string | null>(null);
+  // 从支付平台跳回时地址里带着订单号，继续核对那一笔是否到账
+  const [pollingOrder, setPollingOrder] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get("payment") === "success" ? params.get("order") : null;
+  });
   // 支付终态提示（过期/取消/失败/确认超时）——此前轮询只判断成功，
   // 其余状态永远停在「等待支付...」（ux-config P0-1）
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -50,7 +56,7 @@ export default function CreditsPage() {
     queryFn: fetchCredits,
   });
 
-  const { data: checkinData, isLoading: checkinLoading } = useQuery({
+  const { data: checkinData } = useQuery({
     queryKey: ["checkin"],
     queryFn: fetchCheckinStatus,
   });
@@ -62,7 +68,8 @@ export default function CreditsPage() {
 
   const checkinMutation = useMutation({
     mutationFn: doCheckin,
-    onSuccess: () => {
+    onSuccess: (data: { creditsEarned: number }) => {
+      toast.success(`签到成功，得到 ${data.creditsEarned} 积分`);
       queryClient.invalidateQueries({ queryKey: ["credits"] });
       queryClient.invalidateQueries({ queryKey: ["checkin"] });
       queryClient.invalidateQueries({ queryKey: ["credit-transactions"] });
@@ -70,6 +77,11 @@ export default function CreditsPage() {
     onError: (error) => {
       toast.error(toFriendlyError(error, "签到失败，请稍后重试").message);
     },
+  });
+
+  const { data: prices } = useQuery({
+    queryKey: ["prices"],
+    queryFn: fetchPrices,
   });
 
   const { data: paymentInfo } = useQuery({
@@ -145,16 +157,10 @@ export default function CreditsPage() {
     return () => clearInterval(interval);
   }, [pollingOrder, queryClient, toast]);
 
-  const handlePurchase = (
-    type: "credits" | "subscription",
-    product: {
-      id: string;
-      name: string;
-      price: number;
-      credits: number;
-    }
-  ) => {
-    setSelectedProduct({ type, ...product });
+  const canBuy = Boolean(paymentInfo?.methods.length);
+
+  const handlePurchase = (product: SelectedProduct) => {
+    setSelectedProduct(product);
     setSelectedMethod(paymentInfo?.methods[0]?.id || "");
     setPaymentResult(null);
     setPaymentError(null);
@@ -180,40 +186,45 @@ export default function CreditsPage() {
   };
 
   return (
-    <div className="container mx-auto max-w-4xl px-6 py-8">
-      {/* Current Credits */}
-      <CurrentCreditsCard
+    <div className="container mx-auto max-w-4xl space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+      <h1 className="text-2xl font-bold">积分</h1>
+      <BalanceCard
         credits={creditsData?.credits}
         isLoading={creditsLoading}
         isError={creditsError}
-      />
-
-      <MembershipCard />
-
-      {/* Daily Checkin */}
-      <CheckinCard
-        checkinData={checkinData}
-        checkinLoading={checkinLoading}
-        isPending={checkinMutation.isPending}
-        isSuccess={checkinMutation.isSuccess}
-        successData={checkinMutation.data}
+        checkin={checkinData}
+        checkingIn={checkinMutation.isPending}
         onCheckin={() => checkinMutation.mutate()}
+        canBuy={canBuy}
       />
-
-      {/* 积分明细 */}
-      <CreditTransactionsCard />
-
-      {/* 最近订单 */}
-      <RecentOrdersCard />
-
-      {/* Invite Friends */}
-      <InviteCard inviteData={inviteData} />
-
-      {/* 积分包 + 会员订阅 */}
-      <PurchaseSection onPurchase={handlePurchase} />
-
-      {/* 会员权益 + FAQ */}
-      <BenefitsFaq />
+      <MembershipCard canRenew={canBuy} />
+      {paymentInfo &&
+        (canBuy ? (
+          <PurchaseSection info={paymentInfo} onPurchase={handlePurchase} />
+        ) : (
+          <p className="text-muted-foreground px-1 text-sm">
+            现在还不能在线充值，可以每天签到或邀请好友得积分。
+          </p>
+        ))}
+      <PriceList />
+      <InviteCard
+        inviteData={inviteData}
+        reward={prices?.credits.INVITE_REWARD}
+      />
+      <section aria-label="积分记录" className="bg-card rounded-xl p-5">
+        <Tabs defaultValue="records">
+          <TabsList className="h-11!">
+            <TabsTrigger value="records">积分明细</TabsTrigger>
+            <TabsTrigger value="orders">充值订单</TabsTrigger>
+          </TabsList>
+          <TabsContent value="records" className="mt-3">
+            <CreditTransactionsCard />
+          </TabsContent>
+          <TabsContent value="orders" className="mt-3">
+            <RecentOrdersCard />
+          </TabsContent>
+        </Tabs>
+      </section>
 
       {/* Payment Modal */}
       {showPaymentModal && selectedProduct && (

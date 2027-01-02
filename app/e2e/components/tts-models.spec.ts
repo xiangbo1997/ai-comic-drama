@@ -23,7 +23,7 @@ test("留空Key编辑Grok：切协议、预览和实际测试请求一致", asyn
   const sent = page.waitForRequest(
     (r) => r.url().endsWith("/tts-config/test") && r.method() === "POST"
   );
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({
     apiProtocol: "grok",
     modelId: "grok-voice-latest",
@@ -48,7 +48,7 @@ test("chatgpt-tts保留OpenAI语音端点和协议", async ({ page }) => {
   const sent = page.waitForRequest(
     (r) => r.url().endsWith("/tts-config/test") && r.method() === "POST"
   );
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({
     apiProtocol: "openai",
     modelId: "chatgpt-tts",

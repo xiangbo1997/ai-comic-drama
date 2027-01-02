@@ -144,7 +144,7 @@ export function SearchModelSettings({
         );
         setModels(result.models);
         if (!result.models.length)
-          setError("网关没有返回模型，请手动填写搜索模型 ID。");
+          setError("服务商没有返回模型，请手动填写搜索模型。");
         return;
       }
       const result = await request<SearchData>(
@@ -182,7 +182,7 @@ export function SearchModelSettings({
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <Globe size={19} className="text-primary" />
-          <h2 className="text-lg font-semibold">搜索模型</h2>
+          <h2 className="text-lg font-semibold">联网搜索</h2>
           {testing ? (
             <Badge variant="info">测试中</Badge>
           ) : !saved ? (
@@ -198,14 +198,13 @@ export function SearchModelSettings({
           )}
         </div>
         <p className="text-muted-foreground">
-          用于创作
-          Agent、选题和受众分析的联网检索。修改此处不会影响对话与推理模型。
+          让导演能查资料、看最近流行的题材。不接也能写剧本。
         </p>
       </div>
 
       <fieldset className="grid min-w-0 gap-4 md:grid-cols-2" disabled={busy}>
         <div className="min-w-0 space-y-1.5">
-          <label htmlFor="search-gateway">网关地址</label>
+          <label htmlFor="search-gateway">接口地址</label>
           <Input
             id="search-gateway"
             type="url"
@@ -216,30 +215,30 @@ export function SearchModelSettings({
             autoComplete="off"
           />
           <p className="text-muted-foreground text-xs">
-            网关需支持 OpenAI Responses 的 web_search 工具和来源引用。
+            服务商要支持 OpenAI Responses 接口的 web_search 联网搜索。
           </p>
         </div>
         <div className="min-w-0 space-y-1.5">
-          <label htmlFor="search-key">搜索 API Key</label>
+          <label htmlFor="search-key">密钥（API Key）</label>
           <Input
             id="search-key"
             type="password"
             autoComplete="new-password"
             value={form.apiKey}
             required={needsKey}
-            placeholder={needsKey ? "请输入搜索网关的密钥" : saved.apiKeyMasked}
+            placeholder={needsKey ? "请输入服务商给的密钥" : saved.apiKeyMasked}
             onChange={(e) => change({ apiKey: e.target.value })}
           />
           <p className="text-muted-foreground text-xs">
             {!saved
               ? "密钥将独立加密保存。"
               : needsKey
-                ? "网关地址已更改，请重新输入密钥。"
+                ? "接口地址已更改，请重新输入密钥。"
                 : "留空保留已保存的密钥。"}
           </p>
         </div>
         <div className="min-w-0 space-y-1.5">
-          <label htmlFor="search-model">搜索模型 ID</label>
+          <label htmlFor="search-model">搜索模型</label>
           <div className="flex gap-2">
             <Input
               id="search-model"
@@ -265,7 +264,7 @@ export function SearchModelSettings({
           {models.length > 0 ? (
             <select
               className={selectClass}
-              aria-label="从网关选择搜索模型"
+              aria-label="选择搜索模型"
               value={models.includes(form.model) ? form.model : ""}
               onChange={(e) => change({ model: e.target.value })}
             >
@@ -280,12 +279,12 @@ export function SearchModelSettings({
             </select>
           ) : (
             <p className="text-muted-foreground text-xs">
-              可直接输入 ID，或填写网关地址和密钥后获取模型列表。
+              可以直接输入模型名，或填写接口地址和密钥后获取模型列表。
             </p>
           )}
         </div>
         <div className="min-w-0 space-y-1.5">
-          <label htmlFor="search-effort">搜索推理强度</label>
+          <label htmlFor="search-effort">思考程度</label>
           <select
             id="search-effort"
             className={selectClass}

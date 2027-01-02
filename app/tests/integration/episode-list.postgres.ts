@@ -301,7 +301,7 @@ it("同版并发、对话和资产清单共用一次判断，复判保留作者�
     prisma.$transaction((tx) =>
       assertAssetQuote(tx, userId, c.run, assetId, plan.sources!)
     )
-  ).rejects.toThrow("重新核价");
+  ).rejects.toThrow("重新报价");
   await changeList(userId, c.id, 1, author.version, {
     name: "围裙",
     kind: "prop",

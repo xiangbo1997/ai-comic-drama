@@ -237,7 +237,7 @@ export function WritingDeskFinal({
           />
         ) : (
           <p className="text-muted-foreground">
-            正文有改动，检查一遍再定稿更稳妥。
+            检查一遍再定稿更稳妥，不会改动正文。
           </p>
         )}
         {!script.confirmed && (

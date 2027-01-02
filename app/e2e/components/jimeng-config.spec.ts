@@ -107,16 +107,16 @@ for (const width of [390, 1440]) {
     await page.getByPlaceholder("如：我的中转站").fill("我的即梦");
     await page.getByRole("combobox").selectOption("jimeng-cli");
     await expect(page.locator('input[type="url"]')).toHaveCount(0);
-    await expect(page.getByText(/视频画板的参考图模式/)).toBeVisible();
-    await page.getByRole("button", { name: "创建提供商", exact: true }).click();
+    await expect(page.getByText(/视频页的参考图模式/)).toBeVisible();
+    await page.getByRole("button", { name: "添加", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "正在创建提供商…" })
+      page.getByRole("button", { name: "正在添加…" })
     ).toBeDisabled();
     finish();
     await expect(
       page.getByRole("button", { name: "检查即梦授权和模型" })
     ).toBeVisible();
-    await expect(page.getByText(/视频画板的参考图模式/)).toBeVisible();
+    await expect(page.getByText(/视频页的参考图模式/)).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);

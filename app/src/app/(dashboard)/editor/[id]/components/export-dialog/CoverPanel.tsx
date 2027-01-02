@@ -18,12 +18,17 @@ export function CoverPanel({
   defaultTitle,
   defaultSubtitle,
   initialCoverUrl,
+  automatic = "自动（主角定妆图优先）",
+  onDone,
 }: {
   projectId: string;
   candidates: CoverSourceCandidate[];
   defaultTitle: string;
   defaultSubtitle: string;
   initialCoverUrl?: string | null;
+  /** 不挑底图时用哪张。 */
+  automatic?: string;
+  onDone?: () => void;
 }) {
   const queryClient = useQueryClient();
   // 底图选择：默认走后端缺省解析（主角定妆图优先），空串表示「自动」
@@ -57,6 +62,7 @@ export function CoverPanel({
     },
     onSuccess: (url) => {
       setCoverUrl(url);
+      onDone?.();
       // 主编辑器/项目列表缩略图同步刷新
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
@@ -85,7 +91,7 @@ export function CoverPanel({
               onChange={(e) => setSourceUrl(e.target.value)}
               className="bg-secondary focus:ring-primary w-full rounded-lg px-3 py-2 focus:ring-2 focus:outline-none"
             >
-              <option value="">自动（主角定妆图优先）</option>
+              <option value="">{automatic}</option>
               {candidates.map((c) => (
                 <option key={c.url} value={c.url}>
                   {c.label}
@@ -129,7 +135,7 @@ export function CoverPanel({
             type="button"
             onClick={() => mutation.mutate()}
             disabled={mutation.isPending}
-            className="bg-primary hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50"
           >
             {mutation.isPending ? (
               <Loader2 size={15} className="animate-spin" />
@@ -158,6 +164,8 @@ export function CoverPanel({
                     alt="封面预览"
                     fill
                     sizes="144px"
+                    // 存在服务端、要登录才能看的图，不能再转一道。
+                    unoptimized={coverUrl.startsWith("/api/")}
                     className="object-cover"
                   />
                 ) : (

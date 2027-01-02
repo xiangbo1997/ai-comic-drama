@@ -40,6 +40,8 @@ import { latest, save } from "@/services/storyboard/versions";
 import { adoptVideoBoardResult } from "@/services/video-board-adoption";
 import { directEpisodeVideo } from "@/services/creation-episode-video";
 import { startGoal } from "@/services/director/goal";
+import { episodeProgress } from "@/services/director/episode-next";
+import { readWritingWorkspace } from "@/services/screenplay/store";
 import { readOpening, submitFilm } from "@/services/director/tools/film";
 import { runOneDirectorStep } from "@/services/director-run";
 import { readDirectorRuns } from "@/services/director-run-store";
@@ -814,6 +816,35 @@ it("F-42 出图后换手到页面自己拍，确认完由目标接着合成，�
   await p.tick();
   expect((await p.last()).text).toContain("已做成成片");
   expect(before - (await p.balance())).toBe(paid);
+
+  // 自己在页面上做完的一集，Agent 也认（文档 F0.12）。
+  const progress = async () =>
+    (
+      await episodeProgress(
+        p.userId,
+        await readWritingWorkspace(p.userId, run.writingWorkspaceId!)
+      )
+    )[0];
+  expect(await progress()).toMatchObject({
+    stage: "done",
+    href: `/video-edit/${projectId}?view=film`,
+    video: "/video-generation/" + projectId,
+    film: { url: expect.any(String), changed: false },
+  });
+  await prisma.videoEditTimeline.update({
+    where: { projectId },
+    data: { version: { increment: 1 } },
+  });
+  expect((await progress()).film?.changed).toBe(true);
+  // 还有片段没拍时导出的一份不算成片。
+  await prisma.videoEditTimeline.update({
+    where: { projectId },
+    data: { clips: [] },
+  });
+  await prisma.$executeRaw`UPDATE "VideoBoardCandidate" SET status='FAILED' WHERE id=(
+    SELECT c.id FROM "VideoBoardCandidate" c JOIN "VideoBoardGeneration" g ON g.id=c."groupId"
+    WHERE g."projectId"=${projectId} LIMIT 1)`;
+  expect(await progress()).toMatchObject({ stage: "shooting" });
 }, 240_000);
 
 it("一句“拍成片”就记下目标，没提成片的话不记", async () => {

@@ -1,4 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import {
+  expectReady,
+  openClip,
+  openPro,
+  saveByHand,
+  saveChanges,
+  expectWords,
+} from "./video-studio-page";
 import type { VideoBoardDocument } from "../../src/lib/video-board";
 
 const original =
@@ -114,26 +122,23 @@ async function mockDirectorBoard(page: Page, agent = false) {
 }
 
 for (const width of [375, 1440]) {
-  test(`创作画板 ${width} 默认 Muse 逐镜 @ 编号、引用冲突拦截与刷新恢复`, async ({
+  test(`创作画板 ${width} 默认 Muse 逐镜 @ 编号、取消勾选后跟着变与刷新恢复`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     const { state } = await mockDirectorBoard(page, true);
     await page.goto("/video-board.html");
-    const card = page.getByRole("article", { name: "生成卡 1", exact: true });
+    const card = page.getByRole("region", { name: "视频画板" });
     const check = async () => {
-      await expect(card.getByLabel("卡片提示词")).toHaveValue(
-        /本镜资产：@钥匙-1 @渡口-1/
-      );
-      await card.getByText("核对提交图片和提示词", { exact: true }).click();
+      await openClip(page);
+      await expectWords(page, "镜头 1：\n手持钥匙。");
+      await card.getByText("看看会发给模型什么", { exact: true }).click();
       const list = card.getByRole("list", { name: "送出图片与用途" });
-      await expect(list).toContainText("图1 · 渡口 · @Image1");
+      await expect(list).toContainText("图 1，渡口");
       await expect(list.locator("..").locator("pre")).toContainText(
         "本镜资产：@Image2 @Image1"
       );
-      await expect(
-        card.getByRole("button", { name: "生成本卡视频", exact: true })
-      ).toBeEnabled();
+      await expectReady(page, true);
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth
@@ -141,20 +146,18 @@ for (const width of [375, 1440]) {
       ).toBe(true);
     };
     await check();
-    await page.getByLabel("自动保存").uncheck();
-    await card
-      .getByText("导演设置 · 站位与镜头", { exact: false })
-      .first()
-      .click();
+    await saveByHand(page);
+    await card.getByText("站位和镜头", { exact: false }).first().click();
     await card.getByRole("checkbox", { name: /渡口/ }).uncheck();
-    await expect(card).toContainText("引用和导演设置不一致");
     await expect(
-      card.getByRole("button", { name: "生成本卡视频", exact: true })
-    ).toBeDisabled();
+      card
+        .getByRole("list", { name: "送出图片与用途" })
+        .locator("..")
+        .locator("pre")
+    ).toContainText("本镜资产：@Image2\n");
+    await expectReady(page, true);
     await card.getByRole("checkbox", { name: /渡口/ }).check();
-    await expect(
-      card.getByRole("button", { name: "生成本卡视频", exact: true })
-    ).toBeEnabled();
+    await expectReady(page, true);
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -174,24 +177,28 @@ for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const { state } = await mockDirectorBoard(page);
     await page.goto("/video-board.html");
-    await page.getByLabel("自动保存").uncheck();
-    const card = page.getByRole("article", { name: "生成卡 1", exact: true });
-    const director = card.locator("details").filter({
-      has: page.locator("summary").filter({ hasText: "导演设置 · 站位与镜头" }),
+    await saveByHand(page);
+    await openClip(page);
+    const card = page.getByRole("region", { name: "视频画板" });
+    const director = card.locator("details details").filter({
+      has: page.locator("summary").filter({ hasText: "站位和镜头" }),
     });
-    await director.locator("summary").click();
+    await director.locator("summary").first().click();
+    await openPro(page);
     await director.getByLabel("导演意图").fill("交代人物与环境的距离");
     await director.getByLabel("角色站位与视线").fill("林昭站在左侧，望向河面");
-    await director.getByLabel("轴线侧").selectOption("A");
+    await director.getByLabel("镜头在哪一侧").selectOption("A");
     await director.getByLabel("镜头时长（秒）").fill("3");
     await director.getByRole("checkbox", { name: /渡口/ }).check();
     await director.getByLabel("选择导演镜头").selectOption("1");
-    await director.getByLabel("轴线侧").selectOption("B");
+    await director.getByLabel("镜头在哪一侧").selectOption("B");
     await expect(director.getByRole("status")).toContainText("过轴动作");
-    await director.getByLabel("轴线侧").selectOption("neutral");
+    await director.getByLabel("镜头在哪一侧").selectOption("neutral");
     await director.getByRole("checkbox", { name: /钥匙/ }).check();
     await director.getByLabel("镜头时长（秒）").fill("6");
-    await expect(director.getByRole("alert")).toContainText("超过本卡 8 秒");
+    await expect(director.getByRole("alert")).toContainText(
+      "超过这一段的 8 秒"
+    );
     await director.getByLabel("镜头时长（秒）").fill("5");
     await expect(director.getByRole("alert")).toHaveCount(0);
     await director.getByLabel("道具与状态").fill("钥匙在手心翻转");
@@ -199,7 +206,7 @@ for (const width of [375, 1440]) {
     await director.getByLabel("机位", { exact: true }).fill("俯拍");
     await director.getByLabel("运镜", { exact: true }).fill("缓推");
     await director.getByLabel("焦段", { exact: true }).fill("85mm");
-    await card.getByText("核对提交图片和提示词", { exact: true }).click();
+    await card.getByText("看看会发给模型什么", { exact: true }).click();
     const preview = card
       .getByRole("list", { name: "送出图片与用途" })
       .locator("..")
@@ -212,8 +219,8 @@ for (const width of [375, 1440]) {
     await expect(preview).toContainText(
       "景别：大特写；机位：俯拍；运镜：缓推；焦段：85mm"
     );
-    await expect(card.getByLabel("卡片提示词")).toHaveValue(original);
-    await page.getByRole("button", { name: "保存画板", exact: true }).click();
+    await expectWords(page, original);
+    await saveChanges(page);
     await expect.poll(() => state().version).toBe(2);
     expect(
       state().saved.cards[0].direction?.shots.map((s) => s.referenceIds)
@@ -224,6 +231,7 @@ for (const width of [375, 1440]) {
       )
     ).toBe(true);
     await page.reload();
+    await openClip(page);
     await card.getByRole("button", { name: "编辑角色站位" }).click();
     await expect(director.getByLabel("角色站位与视线")).toBeFocused();
     await expect(director.getByLabel("导演意图")).toHaveValue(
@@ -247,30 +255,25 @@ test("优化遵从逐镜导演设置，过期的候选保留比较但不能覆�
 }) => {
   const mock = await mockDirectorBoard(page);
   await page.goto("/video-board.html");
-  await page.getByLabel("自动保存").uncheck();
-  await page
-    .locator("summary")
-    .filter({ hasText: "导演设置 · 站位与镜头" })
-    .click();
+  await saveByHand(page);
+  await openClip(page);
+  await page.locator("summary").filter({ hasText: "站位和镜头" }).click();
+  await openPro(page);
   await page.getByLabel("导演意图").fill("突出空间距离");
-  await page.getByText("AI 提示词优化", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "生成本卡优化候选", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "正在优化本卡提示词…" })
-  ).toBeDisabled();
+  await page.getByText("让 AI 帮忙改写", { exact: true }).click();
+  await page.getByRole("button", { name: "改写一版看看", exact: true }).click();
+  await expect(page.getByRole("button", { name: "正在改写…" })).toBeDisabled();
   await expect
     .poll(() => mock.state().optimized)
     .toMatchObject({ shots: [{ intent: "突出空间距离" }] });
   await page.getByLabel("导演意图").fill("改为突出表情");
   mock.finish();
-  await expect(page.getByLabel("待采用提示词候选")).toHaveValue(/缓慢推近/);
+  await expect(page.getByLabel("改写的文字")).toHaveValue(/缓慢推近/);
   await expect(
-    page.getByRole("button", { name: "采用候选为当前正文", exact: true })
+    page.getByRole("button", { name: "用改写的", exact: true })
   ).toBeDisabled();
-  await expect(page.getByRole("alert")).toContainText("导演设置已变化");
-  await expect(page.getByLabel("卡片提示词")).toHaveValue(original);
+  await expect(page.getByText(/站位或图刚改过/)).toBeVisible();
+  await expectWords(page, original);
   await expect(page.getByLabel("导演意图")).toHaveValue("改为突出表情");
 });
 
@@ -316,20 +319,21 @@ for (const width of [375, 1440]) {
       },
     ];
     await page.goto("/video-board.html");
-    await page.getByLabel("自动保存").uncheck();
-    const card = page.getByRole("article", { name: "生成卡 1", exact: true });
-    const director = card.locator("details").filter({
-      has: page.locator("summary").filter({ hasText: "导演设置 · 站位与镜头" }),
+    await saveByHand(page);
+    await openClip(page);
+    const card = page.getByRole("region", { name: "视频画板" });
+    const director = card.locator("details details").filter({
+      has: page.locator("summary").filter({ hasText: "站位和镜头" }),
     });
     const openSecond = async () => {
-      await director.locator("summary").click();
+      await director.locator("summary").first().click();
       await director.getByLabel("选择导演镜头").selectOption("1");
+      await openPro(page);
       await director
         .getByRole("button", { name: "编辑入镜和镜末状态" })
         .click();
     };
     await openSecond();
-    await expect(director.getByText(/原分镜.*S2/u)).toBeVisible();
     await expect(director.getByRole("status")).toContainText(/右手.*左手/u);
     await director
       .getByRole("combobox", { name: "持物手", exact: true })
@@ -341,9 +345,10 @@ for (const width of [375, 1440]) {
         page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
       )
       .toBe(true);
-    await page.getByRole("button", { name: "保存画板", exact: true }).click();
+    await saveChanges(page);
     await expect.poll(() => mock.state().version).toBe(2);
     await page.reload();
+    await openClip(page);
     await openSecond();
     await expect(
       director.getByRole("combobox", { name: "持物手", exact: true })
@@ -382,34 +387,34 @@ for (const width of [375, 1440]) {
         });
       });
       await page.goto("/video-board.html");
-      await page.getByLabel("自动保存").uncheck();
-      const card = page.getByRole("article", { name: "生成卡 1", exact: true });
-      await card.getByText(/Muse 声音、视频与首尾帧/).click();
-      await card.getByLabel("选择 Muse 参考附件").setInputFiles({
+      await saveByHand(page);
+      await openClip(page);
+      const card = page.getByRole("region", { name: "视频画板" });
+      await card.getByText(/声音样本、参考视频和结尾画面/).click();
+      await card.getByLabel("选要传的文件").setInputFiles({
         name: "声线.wav",
         mimeType: "audio/wav",
         buffer: Buffer.from("fixture"),
       });
-      const upload = card.getByRole("button", { name: "上传并关联本卡" });
+      const upload = card.getByRole("button", { name: "上传到这一段" });
       await expect(upload).toBeDisabled();
-      await card.getByLabel(/我已获授权/).check();
+      await card.getByLabel(/我有权使用/).check();
       await upload.click();
       await expect(card).toContainText("音频不可用，请重试");
       await upload.click();
-      await card.getByPlaceholder("角色名（留空用于本段）").fill("林昭");
-      await card.getByLabel("结束画面引导").selectOption("location");
-      await expect(
-        card.getByRole("button", { name: "生成本卡视频", exact: true })
-      ).toBeDisabled();
-      await card.getByText("本卡设置、空间锚点与故事版").click();
-      await card.getByLabel("起画图").selectOption("prop");
-      await expect(
-        card.getByRole("button", { name: "生成本卡视频", exact: true })
-      ).toBeEnabled();
-      await page.getByRole("button", { name: "保存画板", exact: true }).click();
+      await card.getByPlaceholder("人物名字，不写就是整段").fill("林昭");
+      await card.getByLabel("结尾停在哪张图").selectOption("location");
+      await expectReady(page, false);
+      await card
+        .locator("summary", { hasText: "开场画面和接着上一段拍" })
+        .click();
+      await card.getByLabel("开场画面").selectOption("prop");
+      await expectReady(page, true);
+      await saveChanges(page);
       await expect.poll(() => state().version).toBe(2);
       await page.reload();
-      await card.getByText("核对提交图片和提示词", { exact: true }).click();
+      await openClip(page);
+      await card.getByText("看看会发给模型什么", { exact: true }).click();
       await expect(card.locator("pre").last()).toContainText(
         "@Audio1 仅参考角色「林昭」"
       );
@@ -467,45 +472,33 @@ for (const width of [375, 1440]) {
         ],
       };
       await page.goto("/video-board.html");
-      await page.getByLabel("自动保存").uncheck();
-      const button = page.getByRole("button", {
-        name: "生成本卡视频",
-        exact: true,
+      await saveByHand(page);
+      await openClip(page);
+      // 依据不足时不拦着拍，报价里会提醒。
+      await expectReady(page, true);
+      const panel = page.locator("details details").filter({
+        has: page.locator("summary").filter({ hasText: "站位和镜头" }),
       });
-      // 依据不足时可以提交，但要作者确认。取消确认不会下单。
-      await expect(
-        page.getByText("镜的站位和机位还没核对", { exact: false })
-      ).toBeVisible();
-      page.once("dialog", (dialog) => {
-        expect(dialog.message()).toContain("连戏待确认");
-        void dialog.dismiss();
-      });
-      await button.click();
-      await expect(button).toBeEnabled();
-      expect(state().generated).toBe(0);
-      const panel = page.locator("details").filter({
-        has: page
-          .locator("summary")
-          .filter({ hasText: "导演设置 · 站位与镜头" }),
-      });
-      await panel.locator("summary").click();
-      await expect(panel.getByText(/PENDING/)).toBeVisible();
+      await panel.locator("summary").first().click();
+      await openPro(page);
+      await expect(panel.getByText("还没核对")).toBeVisible();
       await panel.getByRole("button", { name: "编辑入镜和镜末状态" }).click();
       await panel
         .getByRole("button", { name: "镜末状态", exact: true })
         .click();
       await panel.getByRole("button", { name: "用入镜状态填写镜末" }).click();
-      await expect(panel.getByText(/PASS/)).toBeVisible();
-      await expect(button).toBeEnabled();
+      await expect(panel.getByText("前后对得上")).toBeVisible();
+      await expectReady(page, true);
       await panel.getByLabel("道具位置").fill("船边");
-      await expect(panel.getByText(/FAIL/)).toBeVisible();
-      await expect(button).toBeDisabled();
-      await page.getByRole("button", { name: "保存画板", exact: true }).click();
+      await expect(panel.getByText("前后对不上")).toBeVisible();
+      await expectReady(page, false);
+      await saveChanges(page);
       await expect.poll(() => state().version).toBe(2);
       await page.reload();
-      await expect(button).toBeDisabled();
-      await panel.locator("summary").click();
-      await expect(panel.getByText(/FAIL/)).toBeVisible();
+      await openClip(page);
+      await expectReady(page, false);
+      await panel.locator("summary").first().click();
+      await expect(panel.getByText("前后对不上")).toBeVisible();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth

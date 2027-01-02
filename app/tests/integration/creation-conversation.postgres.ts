@@ -434,7 +434,7 @@ it("从第9集分镜承接10集，持久回读正文绑定、画布资产及作�
       intent: { command: "status", episode: 10, view: "rough-cut" },
       suggestions: [
         { href: "/screenplays/" + result.screenplayId },
-        { href: "/editor/" + production.projectId + "/video-edit" },
+        { href: "/video-edit/" + production.projectId },
       ],
     });
 

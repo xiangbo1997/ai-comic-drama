@@ -19,7 +19,10 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { rateLimiters, rateLimitHeaders } from "@/lib/rate-limit";
 import { contentSafetyMiddleware } from "@/lib/content-safety";
+import { clipFrameUrl, findClipFrame, isClipFrame } from "@/lib/clip-frame";
 import { resolveCoverSource } from "@/lib/cover";
+import { filmName } from "@/lib/video-workspaces";
+import { videoEditTimelineData } from "@/services/video-edit";
 import { generateProjectCover } from "@/services/cover";
 import { adoptAssetProjectCover } from "@/services/assets/downstream";
 import { deleteFile } from "@/services/storage";
@@ -101,6 +104,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         episodeNumber: true,
         // 旧封面 URL：新封面落库成功后删除它，避免反复重生成堆积存储孤儿
         coverImageUrl: true,
+        videoEditTimeline: true,
         scenes: {
           orderBy: { order: "asc" },
           select: { imageUrl: true },
@@ -124,18 +128,23 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       .map((c) => c.character.canonicalImageUrl)
       .filter((u): u is string => !!u);
 
-    // 解析底图（白名单校验 + 缺省主角定妆图优先）
-    const sourceUrl = resolveCoverSource({
-      requestedUrl: sourceImageUrl,
-      characterCanonicalUrls,
-      sceneImageUrls,
-    });
+    // 解析底图（白名单校验 + 缺省主角定妆图优先）。没有图的作品用剪辑里的画面。
+    const { clips } = videoEditTimelineData(project.videoEditTimeline);
+    const sourceUrl =
+      sourceImageUrl && isClipFrame(sourceImageUrl)
+        ? findClipFrame(sourceImageUrl, clips) && sourceImageUrl
+        : (resolveCoverSource({
+            requestedUrl: sourceImageUrl,
+            characterCanonicalUrls,
+            sceneImageUrls,
+          }) ?? (sourceImageUrl ? null : clipFrameUrl(clips[0], "first")));
+    const film = filmName(project.title);
     if (!sourceUrl) {
       // 请求了白名单外 URL，或全片无图可做底
       const reason =
         sourceImageUrl && sourceImageUrl.length > 0
-          ? "指定的底图不属于本项目，请从分镜图或角色定妆图中选择"
-          : "本项目暂无可用底图，请先生成分镜图或角色定妆图";
+          ? "这张画面不在作品里，请重新选一张"
+          : "还没有能做封面的画面，先把拍好的片段放进剪辑";
       return NextResponse.json({ error: reason }, { status: 400 });
     }
 
@@ -149,9 +158,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           projectId: project.id,
           userId,
           sourceUrl,
+          clips,
           text: {
-            projectName: project.title,
-            episodeNumber: project.episodeNumber,
+            projectName: film.title,
+            episodeNumber: project.episodeNumber ?? film.episode,
             title,
             subtitle,
           },
@@ -199,7 +209,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (
       previousCover &&
       previousCover !== coverImageUrl &&
-      !previousCover.startsWith("/api/asset-renders/")
+      !previousCover.startsWith("/api/")
     ) {
       void deleteFile(previousCover).catch((err) =>
         log.warn(`旧封面清理失败 (project=${id})，留为存储孤儿:`, err)

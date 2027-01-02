@@ -1,3 +1,5 @@
+import { withWorkStyle } from "./storyboard/work-settings";
+import { editPageHref } from "@/lib/edit-page";
 import { isTimedDurationWarning } from "@/lib/timed-storyboard";
 import { stepMessage } from "@/lib/episode-steps";
 import { lengthOptions } from "./storyboard/board-length";
@@ -429,7 +431,13 @@ export async function buildCreationStoryboard(
         orderBy: { version: "desc" },
       })
     : undefined;
-  const initial = base && timedDocumentSchema.parse(base.document);
+  const initial =
+    base &&
+    (await withWorkStyle(
+      prisma,
+      userId,
+      timedDocumentSchema.parse(base.document)
+    ));
   if (initial && !initial.boards.length && request?.clipSec) {
     if (initial.options.skill === "seedance_15" && request.clipSec !== 15)
       throw Error(
@@ -726,7 +734,7 @@ async function episodeProductionStatus(
     execution?.status === "stopping";
   const projectPath = "/editor/" + encodeURIComponent(projectId);
   const boardPath = "/video-generation/" + encodeURIComponent(projectId);
-  const editPath = projectPath + "/video-edit";
+  const editPath = editPageHref(projectId);
   const scenePending = scenes.length - sceneReady - sceneRunning - sceneFailed;
   const group = "第 " + episode + " 集";
   const suggestions: NonNullable<CreationReceipt["suggestions"]> = [];
@@ -1093,7 +1101,7 @@ export async function performCreationCommand(
       if (!list.ready) return { text: list.summary + " 未提交出图。" };
       listSources = list.sources;
       if (!listSources?.length)
-        return { text: "本集清单来源待核对，请重新核价。未提交出图。" };
+        return { text: "本集清单来源待核对，请重新报价。未提交出图。" };
       // 历史报价里的档案可能已改为跟踪、叠字或声音。只能缩小原先选择，不扩大范围。
       const requested = selectedIds;
       selectedIds = new Set(

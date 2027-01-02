@@ -77,6 +77,25 @@ function requestedAssets(scene: TimedScene, segment: TimedSegment) {
   return [...wanted.values()];
 }
 
+/** 这一段里出镜说话的人。 */
+export function speakersIn(
+  episode: TimedEpisode,
+  sceneId: string,
+  segmentId: string
+) {
+  const scene = episode.scenes.find(({ id }) => id === sceneId);
+  const segment = scene?.segments.find(({ id }) => id === segmentId);
+  if (!scene || !segment) return [];
+  const voices = new Set(
+    segment.shots.flatMap(({ dialogue, speaker }) =>
+      dialogue && speaker ? [visibleSpeakerName(speaker)] : []
+    )
+  );
+  return requestedAssets(scene, segment).filter(
+    ({ kind, name }) => kind === "character" && voices.has(name)
+  );
+}
+
 // 时间分镜交接和文件导入使用同一套逐镜名单，连戏价值按整份分镜计算。
 export function videoBoardAssetRequests(episodes: TimedEpisode[]) {
   const scenes = episodes.flatMap((episode) => episode.scenes);
@@ -305,6 +324,7 @@ function bindCatalog(
           revisionId: member.revisionId,
           variantId: image.variantId,
           purpose: image.variantName,
+          title: image.title,
           mediaId: image.mediaId,
           contentHash: image.contentHash,
           imageLayout: image.imageLayout,

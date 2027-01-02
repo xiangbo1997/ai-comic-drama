@@ -1,10 +1,11 @@
-import { ProjectOverviewPanel } from "@/components/project-overview/ProjectOverviewPanel";
+import { redirect } from "next/navigation";
 
-export default async function ProjectOverviewPage({
+/** 项目总览已去掉，打开这个项目现在该去的页面（文档 03）。 */
+export default async function ProjectPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <ProjectOverviewPanel projectId={id} />;
+  redirect(`/editor/${encodeURIComponent(id)}`);
 }

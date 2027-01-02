@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { openMore } from "./video-studio-page";
 for (const width of [375, 1440]) {
   test(
-    "全局质量面板读取片段、刷新等待、定位问题与审核采用 " + width,
+    "逐项核对读取片段、刷新等待、定位问题与审核采用 " + width,
     async ({ page }) => {
       await page.setViewportSize({ width, height: 850 });
       const board = {
@@ -125,22 +126,23 @@ for (const width of [375, 1440]) {
         await r.fulfill({ json: {} });
       });
       await page.goto("/video-board.html");
-      await page.getByRole("button", { name: /全局质量面板/ }).click();
+      await openMore(page, "逐项核对");
       await expect(
-        page.getByRole("button", { name: /正在检测视频/ })
+        page.getByRole("button", { name: /正在检查…/ })
       ).toBeDisabled();
       await page.reload();
-      await page.getByRole("button", { name: /全局质量面板/ }).click();
+      await openMore(page, "逐项核对");
       await expect(
-        page.getByRole("button", { name: /正在检测视频/ })
+        page.getByRole("button", { name: /正在检查…/ })
       ).toBeDisabled();
       state = "completed";
-      await page.getByRole("button", { name: "刷新记录" }).click();
+      await page.getByRole("button", { name: "刷新" }).click();
       await expect(page.getByText("超出计划 2 秒")).toBeVisible();
-      await page.getByRole("button", { name: /定位画面/ }).click();
-      await expect(
-        page.getByRole("link", { name: /证据原图/ })
-      ).toHaveAttribute("href", /atMs=8000/);
+      await page.getByRole("button", { name: /看画面/ }).click();
+      await expect(page.getByRole("link", { name: /的原图/ })).toHaveAttribute(
+        "href",
+        /atMs=8000/
+      );
       const save = page.getByRole("button", { name: "保存七项审核" });
       await expect(save).toBeDisabled();
       for (const name of [
@@ -155,12 +157,12 @@ for (const width of [375, 1440]) {
         await page
           .getByRole("combobox", { name, exact: true })
           .selectOption("pass");
-      await page.getByPlaceholder(/填写具体表现/).fill("已核对");
+      await page.getByPlaceholder(/哪里好、哪里要改/).fill("已核对");
       await save.click();
       await expect(page.getByText(/人工核对 100/)).toBeVisible();
       await page.getByRole("button", { name: "采用到时间线" }).click();
-      await expect(page.getByText("当前候选已在时间线中。")).toBeVisible();
-      await page.getByRole("button", { name: "回滚上次采用" }).click();
+      await expect(page.getByText("这一条已经放进剪辑了。")).toBeVisible();
+      await page.getByRole("button", { name: "撤回上次放进剪辑的" }).click();
       await expect(
         page.getByRole("button", { name: "采用到时间线" })
       ).toBeVisible();

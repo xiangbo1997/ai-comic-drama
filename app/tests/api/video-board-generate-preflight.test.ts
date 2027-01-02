@@ -141,9 +141,9 @@ describe("生成提交预检", () => {
   });
   it.each([
     ["version", "保存"],
-    ["material", "参考图"],
+    ["material", "人物或场景的图"],
     ["model", "视频模型"],
-    ["price", "估算"],
+    ["price", "算不出"],
     ["unknown", "查询原任务"],
     ["active", "执行中"],
   ])("阻止 %s 并给出处理方式，提交前不扣费或写入", async (reason, message) => {

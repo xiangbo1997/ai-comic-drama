@@ -48,6 +48,25 @@
 4. 改了样子，现在的图和换装就对不上了。以前每一版都能“用回这一版”，连同那时的图和换装一起回来，不花积分。
 5. 更多设置里能自己挑图片模型、取景、尺寸和张数，看出图记录，核对没收到结果的图。
 
+### 每张图都有名字（2027-01-02）
+
+规则在 `lib/assets/image-name.ts`，素材页、视频页、创作 Agent 和发给视频模型的文字都用它。
+
+| 图 | 自动叫什么 |
+| --- | --- |
+| 人物主图 | 王秀莲-常态 |
+| 人物换装、换角度 | 王秀莲-雨夜深蓝雨衣，取作者那句话的开头 |
+| 四个角度拼一张 | 王秀莲-四个角度 |
+| 场景主图 | 周家堂屋-基础场景 |
+| 场景换时间、换机位 | 周家堂屋-深夜 |
+| 道具主图 | 双耳黑铁铸铁锅 |
+| 道具变样、细节、拿在手里 | 双耳黑铁铸铁锅-打开盖子 |
+
+1. 在用的那张叫上面的名字。没在用的候选在后面写“第几张”。两个样子重名时，后一个加“2”。
+2. 名字旁边有“改名”，点了直接改，最多 40 个字，不能有 @ 和换行，同一样素材里不能重名。清空就用回自动的名字。作者改的名字存在 `LibraryAssetMedia.name`，旧图没有这一项，照样显示自动的名字，不用补数据。
+3. 改名只改叫法，不改图、不影响审核、不用重拍。已经拍好的片段不变。
+4. 视频页里临时上传的图也要有名字：文件名看得懂就用文件名，像 `image-1 (48)`、`IMG_2031`、截图这类自动改成“第 1 段参考图”，传完马上能改。
+
 ### 旧地址
 
 | 旧地址 | 去哪里 |
@@ -131,7 +150,7 @@ flowchart LR
 | `/api/assets/legacy-character` | POST | 把旧角色转入资产库 |
 | `/api/assets/script-intake` | GET POST | 从剧本识别 |
 | `/api/assets/storyboard-analysis`、`/api/assets/storyboard-intake` | GET POST、POST | 从分镜识别、保存结果 |
-| `/api/assets/episode-make` | GET POST | 这一集的素材和图。建档、报价、出图、挑图、AI 写样子和改样子（只返回文字，不保存）、加换装、用回以前的样子 |
+| `/api/assets/episode-make` | GET POST | 这一集的素材和图。建档、报价、出图、挑图、给图改名、AI 写样子和改样子（只返回文字，不保存）、加换装、用回以前的样子 |
 | `/api/assets/episode-list`、`/api/assets/episode-references` | GET POST、POST | 本集清单、绑定到分镜 |
 | `/api/asset-generation-plans/[...path]` | GET POST | 生成计划、确认、停止 |
 | `/api/asset-attempts/[id]/resolve-unknown` | POST | 给未知调用下结论 |
@@ -159,3 +178,7 @@ flowchart LR
 ## 代码
 
 `services/assets/`、`lib/assets/`、`components/assets/`。细节设计见 [统一资产库首版实现](../motion-comic/asset-library-implementation-2026-12-04.md)。
+
+## 清单和原文出处
+
+素材页“更多”里的“清单和原文出处”（地址带 `tool=list`）列出这一集每样东西出自哪一句、怎么处理，可以改处理方式、手动补充、重新找一遍。原来在分镜页，现在分镜页只留链接。标题下面显示剧本现在的画风，并能换出图模型，换了要重新报价。

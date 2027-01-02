@@ -12,6 +12,8 @@ import {
   museRepairSubmission,
 } from "@/lib/video-board-shot-mentions";
 import type { VideoBoardCard } from "@/lib/video-board";
+import { clipText, writeClipText } from "@/lib/clip-prompt";
+import { directClip, restoreDirectorText } from "@/lib/video-clip-assets";
 
 type Row = Record<string, unknown>;
 // 医院九镜转成画板卡片，只搬运样例已有的内容。
@@ -248,5 +250,23 @@ describe("Muse 提示词补回导演细节", () => {
     expect(
       museRepairSubmission(card, "muse2api", submissionPrompt, guidance)
     ).toBe(repaired);
+  });
+});
+
+describe("作者直接改过编排写的文字", () => {
+  it("照作者的字发，能超过编排的字数上限，也能用回导演写的", () => {
+    const card = unit(hospital(0));
+    const text =
+      clipText(card.prompt).text + "\n" + "王秀兰先看门口。".repeat(60);
+    const edited = writeClipText(card, { text });
+    expect(edited.promptEdited).toBe(true);
+    const sent = compileVideoBoardCardPrompt(edited, "muse2api");
+    expect(sent.submissionPrompt).toContain("王秀兰先看门口。");
+    expect(sent.submissionPrompt).not.toMatch(/@王秀兰/u);
+    expect(sent.submissionPrompt.length).toBeGreaterThan(400);
+    expect(directClip(edited, edited.direction).prompt).toBe(edited.prompt);
+    const back = restoreDirectorText(edited);
+    expect(back.prompt).toBe(card.prompt);
+    expect(back).not.toHaveProperty("promptEdited");
   });
 });

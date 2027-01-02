@@ -340,7 +340,7 @@ export function MultiGenerateDialog({
                 <button
                   onClick={handleGenerate}
                   disabled={selectedConfigs.size === 0 || isGenerating}
-                  className="bg-primary hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition disabled:opacity-50"
                 >
                   {isGenerating ? (
                     <>

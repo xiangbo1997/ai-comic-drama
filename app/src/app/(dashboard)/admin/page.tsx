@@ -18,6 +18,7 @@ import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { adminFetch } from "@/lib/admin-client";
+import { statusLabel, taskTypeLabel } from "./labels";
 import {
   formatPercent,
   overallSuccessRate,
@@ -76,7 +77,7 @@ function rateClass(rate: number): string {
 }
 
 const generationColumns: DataTableColumn<GenerationTypeStat>[] = [
-  { key: "type", header: "类型", render: (s) => s.type },
+  { key: "type", header: "类型", render: (s) => taskTypeLabel(s.type) },
   {
     key: "total",
     header: "总数",
@@ -121,7 +122,9 @@ const workflowColumns: DataTableColumn<RecentWorkflow>[] = [
   {
     key: "status",
     header: "状态",
-    render: (w) => <span className={statusClass(w.status)}>{w.status}</span>,
+    render: (w) => (
+      <span className={statusClass(w.status)}>{statusLabel(w.status)}</span>
+    ),
   },
   {
     key: "step",
@@ -146,7 +149,7 @@ const workflowColumns: DataTableColumn<RecentWorkflow>[] = [
     key: "createdAt",
     header: "创建时间",
     className: "text-xs",
-    render: (w) => new Date(w.createdAt).toLocaleString(),
+    render: (w) => new Date(w.createdAt).toLocaleString("zh-CN"),
   },
 ];
 
@@ -155,7 +158,7 @@ const failureColumns: DataTableColumn<RecentFailure>[] = [
     key: "type",
     header: "类型",
     className: "whitespace-nowrap",
-    render: (f) => f.type,
+    render: (f) => taskTypeLabel(f.type),
   },
   {
     key: "error",
@@ -174,7 +177,7 @@ const failureColumns: DataTableColumn<RecentFailure>[] = [
     key: "updatedAt",
     header: "时间",
     className: "text-xs whitespace-nowrap",
-    render: (f) => new Date(f.updatedAt).toLocaleString(),
+    render: (f) => new Date(f.updatedAt).toLocaleString("zh-CN"),
   },
 ];
 
@@ -211,10 +214,10 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-8">
       <AdminPageHeader
-        title="仪表盘"
-        description={`平台总览与近 7 天生成健康度${
+        title="总览"
+        description={`用户、积分、收入和最近 7 天的生成情况${
           data?.generatedAt
-            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString()}`
+            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString("zh-CN")}`
             : ""
         }`}
         actions={
@@ -239,7 +242,7 @@ export default function AdminDashboardPage() {
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label="用户总数"
-          value={data?.users.total.toLocaleString() ?? "-"}
+          value={data?.users.total.toLocaleString("zh-CN") ?? "-"}
           hint={
             data
               ? `7 日新增 ${data.users.new7d}　活跃 ${data.users.active7d}　封禁 ${data.users.banned}`
@@ -248,11 +251,11 @@ export default function AdminDashboardPage() {
           isLoading={isLoading}
         />
         <StatCard
-          label="积分池余额"
-          value={data?.credits.totalBalance.toLocaleString() ?? "-"}
+          label="所有用户剩余积分"
+          value={data?.credits.totalBalance.toLocaleString("zh-CN") ?? "-"}
           hint={
             data
-              ? `7 日发放 ${data.credits.granted7d.toLocaleString()}　消耗 ${data.credits.charged7d.toLocaleString()}`
+              ? `7 日发放 ${data.credits.granted7d.toLocaleString("zh-CN")}　消耗 ${data.credits.charged7d.toLocaleString("zh-CN")}`
               : undefined
           }
           isLoading={isLoading}
@@ -268,7 +271,7 @@ export default function AdminDashboardPage() {
           value={data ? formatPercent(overallRate) : "-"}
           hint={
             data
-              ? `在途 ${data.generation.processingNow}　运行中 workflow ${data.workflows.running}　7 日失败 ${data.workflows.failed7d}`
+              ? `正在生成 ${data.generation.processingNow}，旧流程运行中 ${data.workflows.running}、失败 ${data.workflows.failed7d}`
               : undefined
           }
           valueClassName={data ? rateClass(overallRate) : undefined}
@@ -281,14 +284,15 @@ export default function AdminDashboardPage() {
         <CreditsChart
           points={creditsQuery.data ?? []}
           isLoading={creditsQuery.isLoading}
-          error={
-            creditsQuery.error ? "积分流水暂不可用（该模块可能尚未就绪）" : null
-          }
+          error={creditsQuery.error ? "积分收支暂时读不到" : null}
         />
       </section>
 
       <section>
-        <h2 className="mb-3 text-lg font-medium">近 7 天生成统计</h2>
+        <h2 className="mb-3 text-lg font-medium">近 7 天文字和导出任务</h2>
+        <p className="text-muted-foreground -mt-2 mb-3 text-sm">
+          图片和视频不在这里，花了多少看积分流水。
+        </p>
         <DataTable
           columns={generationColumns}
           rows={stats}
@@ -312,19 +316,19 @@ export default function AdminDashboardPage() {
       </section>
 
       <section>
-        <h2 className="mb-3 text-lg font-medium">最近 Workflow</h2>
+        <h2 className="mb-3 text-lg font-medium">最近的旧流程</h2>
         <DataTable
           columns={workflowColumns}
           rows={data?.recentWorkflows ?? []}
           rowKey={(w) => w.id}
           isLoading={isLoading}
           error={errorMessage}
-          emptyText="暂无 workflow 记录"
+          emptyText="没有旧流程记录"
         />
       </section>
 
       <p className="text-muted-foreground text-xs">
-        更多指标（token / 成本 / P95 延迟）请前往 Langfuse 面板查看。
+        模型用量和耗时的细节在 Langfuse 里看。
       </p>
     </div>
   );

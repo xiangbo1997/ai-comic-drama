@@ -161,7 +161,7 @@ export function ExportDialog({
               <PublishPreflightSummary result={exportStatus.publishPreflight} />
               <button
                 onClick={() => handleDownload(exportStatus.videoUrl!)}
-                className="bg-primary hover:bg-primary/90 mx-auto flex w-fit items-center gap-2 rounded-lg px-4 py-2 text-sm"
+                className="bg-primary text-primary-foreground hover:bg-primary/90 mx-auto flex w-fit items-center gap-2 rounded-lg px-4 py-2 text-sm"
               >
                 <Download size={16} />
                 下载视频

@@ -47,8 +47,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "credits",
     min: 0,
     max: 100000,
-    description:
-      "新用户注册时赠送的积分。schema 上 User.credits 的 @default(300) 保留为直插数据的兜底。",
+    description: "新用户注册时送的积分。",
   },
   CHECKIN_CREDITS: {
     default: 5,
@@ -57,7 +56,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "credits",
     min: 0,
     max: 10000,
-    description: "用户每日签到获得的积分（api/user/checkin）。",
+    description: "每天签到得到的积分。",
   },
   INVITE_REWARD: {
     default: 50,
@@ -66,8 +65,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "credits",
     min: 0,
     max: 10000,
-    description:
-      "邀请人与被邀请人各自获得的积分（双向激励，lib/auth.ts 与 api/user/invite 共用）。",
+    description: "邀请人和新用户各得的积分。",
   },
 
   // ---- pricing：各类生成的积分单价 ----
@@ -78,7 +76,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "单张普通图像生成的积分成本。",
+    description: "没有参考图的一张图。",
   },
   COST_IMAGE_WITH_REF: {
     default: 3,
@@ -87,7 +85,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "带角色参考图的单张图像生成成本（一致性开销更高）。",
+    description: "照着人物或场景参考图画的一张图。",
   },
   COST_THREE_VIEWS_PER_VIEW: {
     default: 3,
@@ -96,8 +94,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description:
-      "角色定妆三视图按视角计价，总价 = 本值 × 视角数（当前 3 个）。",
+    description: "按张计价，一套三视图共 3 张。",
   },
   COST_GRID_IMAGE: {
     default: 5,
@@ -106,16 +103,16 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "剧本九宫格分镜合成图的一次生成成本。",
+    description: "一张九宫格分镜图。",
   },
   COST_LOCATION_PLATE: {
     default: 1,
     type: "int",
-    label: "场景锚图",
+    label: "场景参考图",
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "单张场景锚图（location plate）的生成成本。",
+    description: "一张场景参考图。",
   },
   COST_ANALYZE_SCENE: {
     default: 1,
@@ -124,7 +121,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "调用 LLM 分析单个分镜（动作/表情/构图）的成本。",
+    description: "分析一个分镜的动作、表情和构图。",
   },
   COST_GENERATE_DESCRIPTION: {
     default: 1,
@@ -133,7 +130,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "AI 生成角色外貌描述的单次成本。",
+    description: "写一次人物外貌描述。",
   },
   COST_TTS_PER_100_CHARS: {
     default: 2,
@@ -142,7 +139,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "TTS 按字数计价，成本 = ceil(字数 / 100) × 本值。",
+    description: "不足 100 字按 100 字算。",
   },
   COST_SCRIPT_PARSE_PER_1000_CHARS: {
     default: 1,
@@ -151,7 +148,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "剧本解析按原文长度计价，成本 = ceil(字数 / 1000) × 本值。",
+    description: "不足 1000 字按 1000 字算。",
   },
   COST_SCRIPT_PARSE_MIN: {
     default: 2,
@@ -160,7 +157,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "剧本解析的保底积分，短文本也至少扣这么多。",
+    description: "文字再短，也至少收这么多。",
   },
   COST_VIDEO_TIER_5S: {
     default: 10,
@@ -169,7 +166,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "视频按档位计价；多段视频总价为各段档位成本之和。",
+    description: "5 秒以内的一段。一次做多段时按段相加。",
   },
   COST_VIDEO_TIER_10S: {
     default: 20,
@@ -178,8 +175,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description:
-      "10 秒档成本。Veo 类不接受时长参数的模型，每段按本档计价（见 video-segmenter）。",
+    description: "5 到 10 秒的一段。不能指定时长的模型也按这一档收。",
   },
   COST_VIDEO_TIER_15S: {
     default: 30,
@@ -188,7 +184,7 @@ export const SYSTEM_CONFIG_DEFS = {
     group: "pricing",
     min: 0,
     max: 10000,
-    description: "15 秒档成本。",
+    description: "10 到 15 秒的一段。",
   },
 
   // ---- feature：质量闭环开关（成本/耗时敏感，故做成可配置而非硬编码全开）----
@@ -198,30 +194,26 @@ export const SYSTEM_CONFIG_DEFS = {
   CLOSED_LOOP_CHARACTER_BIBLE: {
     default: true,
     type: "boolean",
-    label: "闭环：角色圣经评审",
+    label: "自动检查人物设定",
     group: "feature",
     description:
-      "评分函数 reviewCharacterBible 是纯函数（零 LLM 调用、零积分、毫秒级），" +
-      "仅在评分不达标时才重新生成圣经（上界 maxRounds=2，每轮 1 次 LLM）。" +
-      "绝大多数项目一轮过，成本≈0，故默认开启。",
+      "旧编辑器自动制作时，检查人物设定写得全不全，不合格才重写，最多两次，每次多用一次文字模型。大多不用重写，几乎不多花钱。",
   },
   CLOSED_LOOP_STORYBOARD: {
     default: false,
     type: "boolean",
-    label: "闭环：分镜叙事连贯评审",
+    label: "自动检查分镜连贯",
     group: "feature",
     description:
-      "每次 workflow 固定增加 1 次纯文本 LLM 调用（整套分镜摘要进 prompt，约 1-3k tokens），" +
-      "当前实现只评分不重生成。会给用户感知路径增加数秒等待，收益仅为一条评分记录，故默认关闭。",
+      "旧编辑器自动制作时，多用一次文字模型给整套分镜打分，只打分不改，会多等几秒。",
   },
   CLOSED_LOOP_VIDEO_COHERENCE: {
     default: false,
     type: "boolean",
-    label: "闭环：视频连贯评审",
+    label: "自动检查视频连贯",
     group: "feature",
     description:
-      "每次 workflow 固定增加 1 次纯文本 LLM 调用，只评分不重生成（视频重生成成本最高，未接）。" +
-      "与分镜评审同理，默认关闭；需要采集质量数据时再开。",
+      "旧编辑器自动制作时，多用一次文字模型给片段连贯打分，只打分不重拍。想收集质量数据时再开。",
   },
 } as const satisfies Record<string, SystemConfigDef>;
 

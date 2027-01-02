@@ -76,19 +76,19 @@ for (const width of [375, 1440]) {
       return route.fulfill({ json: { config } });
     });
     await page.goto(settings);
-    await page.getByRole("button", { name: "搜索模型", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "搜索模型" })).toBeVisible();
-    await expect(page.getByText("添加自定义提供商")).toHaveCount(0);
-    const gateway = page.getByLabel("网关地址", { exact: true });
-    const key = page.getByLabel("搜索 API Key");
-    const model = page.getByLabel("搜索模型 ID");
+    await page.getByRole("button", { name: "联网搜索", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "联网搜索" })).toBeVisible();
+    await expect(page.getByText("自己的服务或中转站")).toHaveCount(0);
+    const gateway = page.getByLabel("接口地址", { exact: true });
+    const key = page.getByLabel("密钥（API Key）");
+    const model = page.getByLabel("搜索模型", { exact: true });
     const save = page.getByRole("button", { name: "保存搜索配置" });
     const check = page.getByRole("button", { name: "测试联网搜索" });
     await gateway.fill(baseUrl);
     await key.fill("fixture-only");
     await page.getByRole("button", { name: "获取模型" }).click();
-    await page.getByLabel("从网关选择搜索模型").selectOption("mini");
-    await page.getByLabel("搜索推理强度").selectOption("low");
+    await page.getByLabel("选择搜索模型").selectOption("mini");
+    await page.getByLabel("思考程度").selectOption("low");
     await expect(check).toBeDisabled();
     await save.click();
     await expect(key).toHaveValue("");
@@ -103,7 +103,7 @@ for (const width of [375, 1440]) {
     await expect(page.getByText("已返回 2 个来源引用")).toBeVisible();
     await page.reload();
     await expect(model).toHaveValue("research");
-    await expect(page.getByLabel("搜索推理强度")).toHaveValue("low");
+    await expect(page.getByLabel("思考程度")).toHaveValue("low");
     await expect(page.getByText("已返回 2 个来源引用")).toBeVisible();
     await gateway.fill("https://other.example/v1");
     await expect(page.getByText(/请重新输入密钥/)).toBeVisible();
@@ -143,12 +143,12 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByRole("button", { name: "正在测试搜索" })
     ).toBeDisabled();
-    await expect(page.getByLabel("搜索模型 ID")).toBeDisabled();
+    await expect(page.getByLabel("搜索模型", { exact: true })).toBeDisabled();
     pending = false;
     await expect(page.getByText("模型没有返回来源引用")).toBeVisible({
       timeout: 8000,
     });
-    await expect(page.getByLabel("搜索模型 ID")).toBeEnabled();
+    await expect(page.getByLabel("搜索模型", { exact: true })).toBeEnabled();
     await expect(
       page.getByRole("button", { name: "测试联网搜索" })
     ).toBeEnabled();
@@ -174,6 +174,6 @@ test("对话与推理模型弹窗不再配置或测试联网搜索", async ({ pa
   await expect(
     page.getByRole("combobox", { name: /联网搜索能力/ })
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   await expect(page.getByText(/文字模型已连接/)).toBeVisible();
 });

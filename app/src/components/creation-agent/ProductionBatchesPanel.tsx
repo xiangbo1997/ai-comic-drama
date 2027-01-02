@@ -4,7 +4,7 @@ import type { ProductionBatches } from "@/lib/creation-conversation";
 import { writingRequest } from "@/components/screenplay/writing-api";
 
 const labels: Record<string, string> = {
-  planning: "核价中",
+  planning: "正在算价",
   waiting_script: "等待剧本",
   awaiting_confirmation: "待确认",
   stopping: "正在停止",
@@ -74,7 +74,7 @@ export function ProductionBatchesPanel({
           href={"/screenplays/" + encodeURIComponent(b.workspaceId) + "/series"}
         >
           <span className="text-sky-200 underline underline-offset-4">
-            第 {b.first}–{b.last} 集制作台 ↗
+            第 {b.first}–{b.last} 集的进度 ↗
           </span>
           <span>
             {b.status === "running"

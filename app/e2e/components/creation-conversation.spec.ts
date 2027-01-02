@@ -235,7 +235,7 @@ for (const width of [375, 1440]) {
     await draft.fill("旧剧草稿");
     if (width < 768)
       await panel.getByRole("button", { name: "收起对话" }).click();
-    await page.getByRole("button", { name: "新项目" }).click();
+    await page.getByRole("button", { name: "新作品" }).click();
     await expect(log).toContainText("告诉我你想做什么故事");
     await expect(draft).toHaveValue("");
     data.turns.push({
@@ -332,7 +332,7 @@ for (const width of [375, 1440]) {
     if (width < 768)
       await page.getByRole("button", { name: "收起对话" }).click();
     const panel = page.getByRole("region", { name: "参考图", exact: true });
-    await expect(panel).toContainText("已有图片 1/1");
+    await expect(panel).toContainText("1 样里 1 样有图");
     await expect(
       panel.getByRole("button", { name: "正在生成 1 项…" })
     ).toBeDisabled();
@@ -380,13 +380,13 @@ for (const width of [375, 1440]) {
     const panel = page.getByRole("region", { name: "参考图", exact: true });
     const heading = panel.getByRole("heading");
     await expect(heading).toHaveText("参考图（3）");
-    await expect(panel).toContainText("已有图片 3/3");
+    await expect(panel).toContainText("3 样里 3 样有图");
     await expect(panel.locator("article")).toHaveCount(3);
     await expect(panel).not.toContainText("纸杯");
     await expect(panel).not.toContainText("广播员");
     await panel.getByRole("button", { name: "查看略过的 2 项素材" }).click();
     await expect(heading).toHaveText("参考图（5）");
-    await expect(panel).toContainText("已有图片 5/5");
+    await expect(panel).toContainText("5 样里 5 样有图");
     await expect(panel.locator("article")).toHaveCount(5);
     await expect(panel.getByRole("img", { name: "纸杯" })).toHaveAttribute(
       "src",
@@ -481,7 +481,7 @@ for (const width of [375, 1440]) {
     };
     await open();
     const panel = page.getByRole("region", { name: "参考图", exact: true });
-    await expect(panel).toContainText("已有图片 1/3");
+    await expect(panel).toContainText("3 样里 1 样有图");
     await panel.getByRole("button", { name: "给缺的图报价" }).click();
     await expect(
       panel.getByRole("button", { name: "确认补图 · 最多 1 积分" })
@@ -507,7 +507,7 @@ for (const width of [375, 1440]) {
     ).toHaveCount(0);
     data.nodes[1].imageStatus = undefined;
     data.nodes[1].image = "/api/asset-media/second/content";
-    await expect(panel).toContainText("已有图片 2/2");
+    await expect(panel).toContainText("2 样里 2 样有图");
     await expect(panel).toContainText("要画的都有图了");
     await expect(
       panel.getByRole("button", { name: "给缺的图报价" })
@@ -1150,9 +1150,7 @@ for (const width of [375, 1440]) {
       "/screenplays/writing-1?stage=requirements"
     );
     await openManagement(page);
-    await expect(
-      page.getByRole("link", { name: "全剧进度和下载" })
-    ).toHaveAttribute("href", "/screenplays/writing-1/series");
+    await expect(page.locator('a[href$="/series"]')).toHaveCount(0);
     await expect(
       page.getByRole("region", { name: "剧本", exact: true }).getByRole("link")
     ).toHaveCount(1);
@@ -1803,9 +1801,6 @@ for (const width of [375, 900, 1440]) {
     );
     await expect(log.getByRole("listitem")).toHaveCount(3);
     await expect(log.getByText("最后一项")).not.toBeInViewport();
-    await expect(
-      panel.getByRole("button", { name: "一次做完全剧，先看计划" })
-    ).toBeHidden();
     expect((await log.boundingBox())!.height).toBeGreaterThan(
       width === 375 ? 500 : 350
     );
@@ -2393,15 +2388,14 @@ for (const width of [375, 1440]) {
         }
       );
       await page.goto("/creation-conversation.html?project=clip-run");
-      await openManagement(page);
+      // 就在作品名下面，选了就保存，没存上回到原来的。
       const limit = page.getByLabel("每段视频最长");
       await limit.selectOption("25");
-      const save = page.getByRole("button", { name: "保存" });
-      await save.click();
       await expect(page.getByText("保存失败，请重试")).toBeVisible();
+      await expect(limit).toHaveValue("15");
+      await limit.selectOption("25");
+      await expect(page.getByText("已保存，下次拆分镜时用。")).toBeVisible();
       await expect(limit).toHaveValue("25");
-      await save.click();
-      await expect(page.getByText("已保存，每段最多 25 秒。")).toBeVisible();
       data.turns = [
         {
           id: turnId,
@@ -3168,7 +3162,7 @@ for (const width of [375, 1440])
 
 for (const width of [375, 1440])
   test(
-    width + "px Muse 失败的九镜退款后可在原会话重新核价，刷新不重试",
+    width + "px Muse 失败的九镜退款后可在原会话重新报价，刷新不重试",
     async ({ page }) => {
       await page.setViewportSize({ width, height: 840 });
       const data: CreationConversation = {
@@ -3209,7 +3203,7 @@ for (const width of [375, 1440])
       await page.goto("/creation-conversation.html");
       const log = page.getByRole("log");
       await expect(log).toContainText("已退回 90 积分");
-      await log.getByRole("button", { name: "重新核价 1-1 九镜" }).click();
+      await log.getByRole("button", { name: "重新报价 1-1 九镜" }).click();
       await expect(
         log.getByRole("button", { name: "正在核对参考图和费用…" })
       ).toBeDisabled();
@@ -3217,7 +3211,7 @@ for (const width of [375, 1440])
       Object.assign(data.turns[1], {
         status: "ready",
         receipt: {
-          text: "已重新核价。",
+          text: "已重新报价。",
           museRetry: true,
           pending: {
             command: "video",
@@ -3358,7 +3352,7 @@ for (const width of [375, 1440])
       await log.getByText("对照原导演分镜").click();
       await expect(log.getByText("原始导演意图")).toBeVisible();
       await expect(
-        log.getByRole("button", { name: /确认生成|确认重试|重新核价/ })
+        log.getByRole("button", { name: /确认生成|确认重试|重新报价/ })
       ).toHaveCount(0);
       expect(posts).toHaveLength(1);
     }
@@ -3474,7 +3468,7 @@ for (const width of [375, 1440])
       await page.reload();
       await expect(log).toContainText("并关联至本场预览");
       await expect(
-        log.getByRole("button", { name: /确认生成|确认重试|重新核价|确认道具/ })
+        log.getByRole("button", { name: /确认生成|确认重试|重新报价|确认道具/ })
       ).toHaveCount(0);
       expect(posts).toEqual(["confirm_muse_props"]);
     }
@@ -3887,3 +3881,179 @@ for (const width of [375, 1440]) {
     ).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [375, 1440])
+  test(`${width}px 多集作品看各集进度，单独做一集，连着做几集，下载成片`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const row = (
+      episode: number,
+      stage: NonNullable<
+        NonNullable<CreationConversation["writingNotice"]>["episodes"]
+      >[number]["stage"],
+      more = {}
+    ) => ({ episode, stage, title: "夜市", href: "/open/" + episode, ...more });
+    const data: CreationConversation = {
+      run: {
+        id: "lamp",
+        brief: {
+          title: "修灯人",
+          episodeCount: 8,
+          seconds: 60,
+          requirements: "修灯人重逢。",
+          style: "写实",
+          aspectRatio: "9:16",
+          audience: "家庭",
+        },
+        workflow: "screenplay",
+        status: "ready",
+        configId: "cfg",
+        modelId: "model",
+        writingWorkspaceId: "writing-1",
+        error: null,
+      },
+      projects: [],
+      turns: [],
+      nodes: [],
+      writingNotice: {
+        title: "第 2 集参考图已备齐",
+        text: "可以开始拍了。",
+        work: { episode: 2, total: 8, stage: "ready" },
+        options: [],
+        episodes: [
+          row(1, "done", { film: { url: "/files/1.mp4", changed: true } }),
+          row(2, "ready"),
+          row(3, "images", { missing: 2 }),
+          row(4, "storyboard"),
+          row(5, "script", { written: true }),
+          row(6, "storyboard"),
+          row(7, "script"),
+          row(8, "script"),
+        ],
+      },
+    };
+    const sent: string[] = [];
+    await page.route("**/api/creation-agent/conversation**", (route) => {
+      if (route.request().method() === "POST") {
+        const { message, requestId } = route.request().postDataJSON();
+        sent.push(message);
+        data.turns.push({
+          id: requestId,
+          message,
+          status: "ready",
+          receipt: { text: "好，我来核价。" },
+        } as CreationConversation["turns"][number]);
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.goto("/creation-conversation.html");
+    const list = page.getByRole("region", { name: "各集进度" });
+    await expect(list).toContainText("共 8 集，做好 1 集");
+    await expect(list.getByRole("listitem")).toHaveCount(6);
+    await expect(list.getByRole("listitem").first()).toContainText(
+      "成片好了，之后又改过剪辑"
+    );
+    await expect(
+      list.getByRole("link", { name: "下载第 1 集成片" })
+    ).toHaveAttribute("href", "/files/1.mp4");
+    await expect(
+      list.getByRole("link", { name: "第 1 集，看成片" })
+    ).toHaveAttribute("href", "/open/1");
+    await expect(list).toContainText("还缺 2 张参考图");
+    await expect(
+      page.getByRole("region", { name: "成片", exact: true })
+    ).toContainText("第 1 集成片，之后又改过剪辑");
+    await list.getByRole("button", { name: "看全部 8 集" }).click();
+    await expect(list.getByRole("listitem")).toHaveCount(8);
+    await expect(
+      list.getByRole("link", { name: "第 5 集，去检查" })
+    ).toBeVisible();
+    await expect(
+      list.getByRole("link", { name: "第 7 集，看剧本" })
+    ).toBeVisible();
+    // 第 5 集剧本没定稿，只能连到第 4 集。
+    await expect(list.getByLabel("到第几集").getByRole("option")).toHaveText([
+      "第 3 集",
+      "第 4 集",
+    ]);
+    await list.getByLabel("到第几集").selectOption("3");
+    await expect(list.getByLabel("从第几集").getByRole("option")).toHaveText([
+      "第 2 集",
+      "第 3 集",
+    ]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+    await list.getByRole("button", { name: "做到成片，先报总价" }).click();
+    await expect(
+      page.getByRole("region", { name: "Agent 对话" })
+    ).toContainText("好，我来核价");
+    expect(sent).toEqual(["把第 2 到 3 集连着做到成片"]);
+    if (width < 768)
+      await page.getByRole("button", { name: "收起对话" }).click();
+    await list.getByRole("button", { name: "把第 4 集做到成片" }).click();
+    await expect.poll(() => sent.at(-1)).toBe("把第 4 集一路做到成片");
+    // 已经在做时不再给这些按钮。
+    data.writingNotice!.making = true;
+    await page.reload();
+    await expect(list).toContainText("已经在按你交代的做");
+    await expect(list.getByRole("button", { name: /做到成片/ })).toHaveCount(0);
+    await list.getByRole("button", { name: "停下，不再花积分" }).click();
+    await expect.poll(() => sent.at(-1)).toBe("先停在这里，不要继续花费");
+  });
+
+for (const width of [375, 1440])
+  test(`${width}px 做好成片的集，从更多设置去剪辑页填播放数据`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const data: CreationConversation = {
+      run: null,
+      projects: [
+        { id: "c2", thread: "t2", title: "夜市", episodeCount: 1, ready: true },
+        { id: "c1", thread: "t1", title: "夜市", episodeCount: 1, ready: true },
+      ],
+      turns: [],
+      nodes: [],
+      writingNotice: {
+        title: "第 2 集正在拍",
+        text: "拍好会告诉你。",
+        work: { episode: 2, total: 3, stage: "shooting" },
+        options: [],
+        episodes: [
+          {
+            episode: 1,
+            stage: "done",
+            title: "夜市",
+            href: "/1",
+            projectId: "p1",
+          },
+          {
+            episode: 2,
+            stage: "shooting",
+            title: "夜市",
+            href: "/2",
+            projectId: "p2",
+          },
+        ],
+      },
+    };
+    await page.route("**/api/creation-agent/conversation**", (route) =>
+      route.fulfill({ json: data })
+    );
+    await page.goto("/creation-conversation.html");
+    await expect(
+      page.getByLabel("换一部作品").getByRole("option").nth(1)
+    ).toHaveText("夜市，同名第 2 部");
+    const close = page.getByRole("button", { name: "收起对话" });
+    if (width < 768 && (await close.isVisible())) await close.click();
+    await page.getByRole("button", { name: "更多设置" }).click();
+    await expect(page.getByRole("link", { name: /^填第 \d+ 集$/ })).toHaveCount(
+      1
+    );
+    await expect(page.getByRole("link", { name: "填第 1 集" })).toHaveAttribute(
+      "href",
+      "/video-edit/p1?tool=data"
+    );
+  });

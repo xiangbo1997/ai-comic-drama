@@ -1,5 +1,7 @@
 import { getUserLLMConfig } from "@/lib/ai-config";
 import { assetVariantScope } from "@/lib/assets/authoring";
+import { assetImageName, cleanImageName } from "@/lib/assets/image-name";
+import { prisma } from "@/lib/prisma";
 import { withLook } from "@/lib/assets/definition";
 import { lookIsStale, variantImages } from "@/lib/assets/episode-progress";
 import type { AssetSnapshot } from "@/lib/assets/types";
@@ -51,6 +53,39 @@ export async function adoptAssetImage(
       viewed: true,
       note,
     });
+  });
+  return readAsset(userId, asset.id);
+}
+
+/** 给一张图改名。名字为空就用回自动的名字。只改叫法，不影响审核，也不用重拍。 */
+export async function renameAssetImage(
+  userId: string,
+  asset: AssetSnapshot,
+  mediaId: string,
+  value: string
+) {
+  const name = cleanImageName(value);
+  if (/[@＠\r\n]/u.test(value))
+    throw new AssetStoreError("名字里不能有 @ 和换行。", 400);
+  const looks = asset.revision.variants;
+  const images = looks.flatMap((look) =>
+    look.media.map((media) => ({ look, media }))
+  );
+  if (!images.some(({ media }) => media.id === mediaId))
+    throw new AssetStoreError("这张图已经不在了，请刷新再看。", 409);
+  if (
+    name &&
+    images.some(
+      ({ look, media }) =>
+        media.id !== mediaId &&
+        media.technicalStatus === "valid" &&
+        assetImageName(asset, looks, look, media) === name
+    )
+  )
+    throw new AssetStoreError(`已经有一张叫“${name}”了，换个名字。`, 409);
+  await prisma.libraryAssetMedia.updateMany({
+    where: { id: mediaId, userId },
+    data: { name: name || null },
   });
   return readAsset(userId, asset.id);
 }

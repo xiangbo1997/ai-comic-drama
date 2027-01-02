@@ -141,7 +141,7 @@ export function EpisodeListPanel({
         )}
       </header>
       <p className="text-muted-foreground text-xs">
-        判断使用文字模型。确认只保存清单，出图另行核价。
+        判断使用文字模型。确认只保存清单，出图前会先报价。
       </p>
       {stale && <p role="alert">请先保存分镜并刷新当前版本。</p>}
       {(failure || list.error) && (

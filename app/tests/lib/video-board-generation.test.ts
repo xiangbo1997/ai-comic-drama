@@ -30,7 +30,7 @@ describe("画板编译后图片数校验", () => {
     ).toMatchObject({ images: 9, limit: 9, issue: null });
     expect(
       videoBoardInputCheck({ duration: 8 }, compile(10), config).issue
-    ).toContain("移除 1 张");
+    ).toContain("去掉 1 张");
   });
 
   it("起画图在附件中只算一次，重复图片和音色不另占槽，前卡尾帧另占一张", () => {
@@ -85,7 +85,7 @@ describe("画板编译后图片数校验", () => {
         issue: null,
       });
       expect(videoBoardInputCheck(start, compile(2), config).issue).toContain(
-        "单张起画图"
+        "只收一张"
       );
     }
     expect(
@@ -93,7 +93,7 @@ describe("画板编译后图片数校验", () => {
         protocol: "jimeng-cli",
         model: "Seedance_2.5_flash",
       }).issue
-    ).toContain("只接收普通参考图");
+    ).toContain("不收开场画面");
     expect(
       videoBoardInputCheck({ duration: 31 }, compile(1), muse).issue
     ).toContain("4–30 秒");

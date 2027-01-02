@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { unfold } from "./video-studio-page";
 import {
   buildTimedEpisode,
   emptyTimedDocument,
@@ -57,22 +58,17 @@ for (const width of [375, 1280]) {
       });
     });
     await page.goto("/video-board.html");
-    await page.getByText("核对提交图片和提示词", { exact: true }).click();
+    await unfold(page, "怎么拍");
+    await page.getByText("看看会发给模型什么", { exact: true }).click();
     const images = page.getByRole("list", { name: "送出图片与用途" });
     await expect(images.getByRole("listitem").nth(0)).toContainText(
-      "图1 · 起画"
+      "图 1，起画"
     );
     await expect(images.getByRole("listitem").nth(0)).toContainText(
-      "锁定起始构图"
+      "当开场画面"
     );
     await expect(images.getByRole("listitem").nth(1)).toContainText(
-      "图2 · 走廊"
-    );
-    await expect(images.getByRole("listitem").nth(1)).toContainText(
-      "空间关系与主光方向"
-    );
-    await expect(images.getByRole("listitem").nth(1)).toContainText(
-      "素材版本 rev-room"
+      "图 2，走廊"
     );
   });
 

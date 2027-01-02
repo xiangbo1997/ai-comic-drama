@@ -118,7 +118,8 @@ it("persists independent card versions, immutable history, CAS and operation rep
     version: 1,
   });
   expect(restored.version).toBe(3);
-  expect(restored.document.cards.map((item) => item.version)).toEqual([3, 1]);
+  // 改回原样时接着用原来的编号，按那一版拍的片子还算数。
+  expect(restored.document.cards.map((item) => item.version)).toEqual([1, 1]);
   expect(restored.document.cards[0].prompt).toBe(document.cards[0].prompt);
   expect(restored.history.map((item) => item.version)).toEqual([3, 2, 1]);
   const original = await prisma.$queryRaw<

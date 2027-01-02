@@ -13,6 +13,7 @@ for (const width of [390, 1366]) {
       });
     });
     await page.goto("/minimax-models.html");
+    await page.getByText(/^高级：/).click();
     await expect(page.getByRole("combobox")).toHaveValue("minimax2api");
     await page
       .getByPlaceholder("输入 API Key", { exact: true })
@@ -65,7 +66,7 @@ for (const width of [390, 1366]) {
     const requested = page.waitForRequest((r) =>
       r.url().endsWith("/api/ai-models/test")
     );
-    await page.getByRole("button", { name: "测试", exact: true }).click();
+    await page.getByRole("button", { name: "测试连接", exact: true }).click();
     await requested;
     await expect(
       page.getByRole("button", { name: /正在测试连接/ })

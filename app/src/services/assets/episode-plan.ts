@@ -54,7 +54,7 @@ export async function assertAssetQuote(
 ) {
   const workspaceId = run.writingWorkspaceId ?? run.result?.screenplayId;
   const relevant = sources.filter((s) => s.imageAssetIds.includes(assetId));
-  const changed = "正文、分镜、素材选择或作品归属已变化，请重新核价。";
+  const changed = "正文、分镜、素材选择或作品归属已变化，请重新报价。";
   if (
     !workspaceId ||
     !relevant.length ||

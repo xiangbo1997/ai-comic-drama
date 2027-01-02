@@ -67,6 +67,6 @@ export function museInputIssue(seconds: number, images: number) {
   if (!museRequestDuration(seconds))
     return `Muse 单次支持 ${MUSE_MIN_SECONDS}–${MUSE_MAX_SECONDS} 秒，请调整目标时长。`;
   if (images > MUSE_VIDEO_MAX_REFERENCES)
-    return `Muse 最多接收 ${MUSE_VIDEO_MAX_REFERENCES} 张图片，起画图也计入。`;
+    return `Muse 最多接收 ${MUSE_VIDEO_MAX_REFERENCES} 张图，开场画面也算一张。`;
   return null;
 }

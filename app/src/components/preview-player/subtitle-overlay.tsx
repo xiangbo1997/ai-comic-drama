@@ -83,6 +83,8 @@ export function SubtitleOverlay({
         top: `${currentSubtitleXY.y * 100}%`,
         // 以中心点定位：自身偏移 -50% 让坐标对准字幕块中心
         transform: "translate(-50%, -50%)",
+        // 不写的话，靠右的一半放不下就会提前换行，和成片不一样。
+        width: "max-content",
         // 宽度上限落在内层 <p>（与导出端折行宽度同源），此处不限；
         // 不越界由拖拽落点的 clamp 保证。
       }}
@@ -119,15 +121,15 @@ export function SubtitleOverlay({
           background: subtitleStyle?.backgroundBox
             ? "rgba(0,0,0,0.7)"
             : "transparent",
-          textShadow: subtitleStyle
-            ? `${subtitleStyle.outlineColor} 1px 1px 0, ${subtitleStyle.outlineColor} -1px -1px 0, ${subtitleStyle.outlineColor} 1px -1px 0, ${subtitleStyle.outlineColor} -1px 1px 0`
-            : "rgba(0,0,0,0.8) 0 1px 2px",
+          textShadow: subtitleStyle ? undefined : "rgba(0,0,0,0.8) 0 1px 2px",
+          // 描边画在字的外面，小画面里才不会把字盖黑。
+          paintOrder: "stroke fill",
           // 描边宽度随画面高等比缩放（对齐导出端 ScaledBorderAndShadow:yes），
           // 系数 = 画面框高 / 1080 基准；字越大描边越粗，两端比例一致。
           // 金句花字描边再 ×outlineScale（大字需更粗描边保可读）。
           WebkitTextStroke:
             subtitleStyle && subtitleStyle.outlineWidth > 0
-              ? `${(subtitleStyle.outlineWidth * (isEmphasisScene ? EMPHASIS_STYLE.outlineScale : 1) * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${subtitleStyle.outlineColor}`
+              ? `${(2 * subtitleStyle.outlineWidth * (isEmphasisScene ? EMPHASIS_STYLE.outlineScale : 1) * (stageHeight > 0 ? stageHeight : SUBTITLE_FONT_BASE_HEIGHT)) / SUBTITLE_FONT_BASE_HEIGHT}px ${subtitleStyle.outlineColor}`
               : undefined,
           // 拖拽期间禁用文本选中，避免选中文字干扰拖动
           userSelect: subtitleEditable ? "none" : undefined,
@@ -136,9 +138,9 @@ export function SubtitleOverlay({
           // undefined，动画落到逐字符 span 上。
           animation: subtitleAnimationCss,
           // 折行宽度与导出端一致（每行至多 maxCharsPerLine 个全角字，
-          // 中文近似全角等宽故用 em 表达）。normal 而非 nowrap：导出端会主动
+          // 中文近似全角等宽故用 em 表达，另加左右留白 2rem）。normal 而非 nowrap：导出端会主动
           // 折行，预览恒单行会让长句两端占位不同（违反预览=成片）。
-          maxWidth: `${maxCharsPerLine}em`,
+          maxWidth: `calc(${maxCharsPerLine}em + 2rem)`,
           whiteSpace: "normal",
           wordBreak: "break-word",
           // 字号平滑过渡：拖角/滚轮/滑块改字号时 CSS 插值，消除整数 px

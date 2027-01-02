@@ -454,12 +454,13 @@ export function DramaScriptPanel({
               disabled={saving || drafting}
               onChange={(e) => setProtagonist(e.target.value)}
               placeholder="主角身份（可选）"
-              className="bg-card focus:ring-primary flex-1 rounded-lg p-2 text-sm focus:ring-2 focus:outline-none"
+              className="bg-card focus:ring-primary min-w-0 flex-1 rounded-lg p-2 text-sm focus:ring-2 focus:outline-none"
             />
             {!mode && (
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <input
                   type="number"
+                  aria-label="目标时长"
                   min={10}
                   max={600}
                   value={durationSec}
@@ -840,7 +841,7 @@ export function DramaScriptPanel({
                       isApplyingToScenes ||
                       updateMutation.isPending
                     }
-                    className="bg-primary hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs transition disabled:cursor-not-allowed"
+                    className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs transition disabled:cursor-not-allowed"
                   >
                     {isApplyingToScenes ? (
                       <Loader2 size={13} className="animate-spin" />

@@ -52,7 +52,7 @@ function blockingActors(shot: VideoBoardShot | undefined): SceneActor[] {
 }
 
 /**
- * 免费的走位与机位预演。它直接读取并写回画板里的导演状态，不调用生成通道。
+ * 免费的走位预演。它直接读取并写回画板里的导演状态，不调用生成通道。
  * 预演图使用相对位置，输入文字仍保留原始站位描述，便于后续 C6/D7 继续核对。
  */
 export function BlockingPreviewPanel({
@@ -95,9 +95,9 @@ export function BlockingPreviewPanel({
   if (!entries.length)
     return (
       <section className="border-border bg-card rounded-xl border p-4 text-sm">
-        <h2 className="font-medium">走位与机位预演</h2>
+        <h2 className="font-medium">走位预演</h2>
         <p className="text-muted-foreground mt-2">
-          先在导演设置中补充至少一镜的站位、道具和机位，保存后可在这里免费预演。
+          还没有写站位。先在某一段“怎么拍”里的“站位和镜头”写上谁站哪里，再回来看。不花积分。
         </p>
       </section>
     );
@@ -127,14 +127,14 @@ export function BlockingPreviewPanel({
 
   return (
     <section
-      aria-label="走位与机位预演"
+      aria-label="走位预演"
       className="border-border bg-card space-y-3 rounded-xl border p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-medium">走位与机位预演</h2>
+          <h2 className="font-medium">走位预演</h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            免费读取当前导演状态，检查人物左右、道具持有和镜头位置。修改后会标记为未保存。
+            看人物左右有没有站反、东西在谁手里、镜头在哪边。不花积分，在这里改了会自动保存。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -150,7 +150,7 @@ export function BlockingPreviewPanel({
               setMode((value) => (value === "flat" ? "space" : "flat"))
             }
           >
-            {mode === "flat" ? "切换空间视图" : "切换平面视图"}
+            {mode === "flat" ? "换成立体看" : "换成俯视看"}
           </button>
         </div>
       </div>
@@ -187,7 +187,7 @@ export function BlockingPreviewPanel({
           }`}
         />
         <div className="absolute top-3 left-3 rounded bg-black/50 px-2 py-1 text-xs text-white">
-          机位 · {entry?.shot.position || "待补充"}
+          机位 · {entry?.shot.position || "没写"}
         </div>
         {actors.map((actor, index) => (
           <div
@@ -199,7 +199,7 @@ export function BlockingPreviewPanel({
             <div className="mt-1 rounded bg-black/60 px-2 py-1 text-xs">
               {actor.name}
               <br />
-              <span className="text-sky-200">{actor.facing || "朝向待核"}</span>
+              <span className="text-sky-200">{actor.facing || "朝向没写"}</span>
             </div>
           </div>
         ))}
@@ -223,7 +223,7 @@ export function BlockingPreviewPanel({
         <div className="absolute top-3 right-3 rounded bg-black/50 px-2 py-1 text-xs text-white">
           {entry?.shot.axis === "neutral"
             ? "中性轴"
-            : `轴线 ${entry?.shot.axis || "待补"}`}
+            : `轴线 ${entry?.shot.axis || "没写"}`}
         </div>
       </div>
       {entry && (

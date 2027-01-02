@@ -25,13 +25,13 @@ export function minimax2apiInputIssue(input: {
       input.duration < 5 ||
       input.duration > 15)
   )
-    return "MiniMax2API 单次支持5–15整数秒，请调整本卡时长。";
+    return "这个视频模型一段只能拍 5 到 15 秒的整数，请改一下时长。";
   if (
     ["minimax-h3-max", "minimax-hailuo-2-3"].includes(input.model) &&
     input.images &&
     (!input.hasStart || input.images > 1)
   )
-    return "H3 Max与Hailuo 2.3仅支持单张起画图；普通参考图请改用 H3，首尾帧请使用逐镜入口。";
+    return "H3 Max 和 Hailuo 2.3 只收一张开场画面，请在“怎么拍”里选一张图当开场画面。要用多张参考图请换 MiniMax H3。";
   if (input.images > 10)
     return "当前 MiniMax2API 集成最多接收10张图片，请减少参考图。";
   return null;

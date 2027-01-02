@@ -52,6 +52,7 @@ import {
   saveGoal,
   type Claimed,
 } from "./goal-store";
+import { episodeVideos } from "./episode-film";
 import { usableImages } from "./asset-images";
 import { event, readRecord } from "./plan";
 import { readOpening, submitFilm } from "./tools/film";
@@ -231,7 +232,11 @@ export async function askConsent(item: Claimed, run: CreationRun) {
   const config = await getUserVideoConfig(userId);
   // 没有视频模型时，走到拍摄前会给出设置入口。
   if (!config) return;
-  const episodes = goal.only ? 1 : run.brief.episodeCount;
+  const episodes = goal.range
+    ? goal.range.to - goal.range.from + 1
+    : goal.only
+      ? 1
+      : run.brief.episodeCount;
   const clip = run.clipSec ?? timedDefaults.clipSec;
   const segments = Math.max(1, Math.ceil(run.brief.seconds / clip));
   const video =
@@ -577,26 +582,12 @@ const deliveriesOf = (userId: string, boardId: string) =>
       AND r.plan->>'revisionId'=${boardId}
     ORDER BY r."createdAt" DESC,r.id`;
 
-/** 作者在页面上自己合成过当前时间线时，成片就算有了。 */
-async function handmadeFilm(projectId: string) {
-  const timeline = await prisma.videoEditTimeline.findUnique({
-    where: { projectId },
-    select: { version: true },
-  });
-  if (!timeline) return;
-  return prisma.generationTask.findFirst({
-    where: {
-      projectId,
-      type: "EXPORT",
-      status: "COMPLETED",
-      AND: [
-        { input: { path: ["videoEditVersion"], equals: timeline.version } },
-        { input: { path: ["videoEditScope"], equals: "full" } },
-      ],
-    },
-    orderBy: { completedAt: "desc" },
-    select: { id: true },
-  });
+/** 作者自己合成过，之后又没有改过时，成片就算有了。 */
+async function handmadeFilm(userId: string, source: EpisodeSource) {
+  const film = (await episodeVideos(userId, [source.boardId])).get(
+    source.boardId
+  )?.film;
+  return !!film && !film.changed;
 }
 
 /** 返回 true 表示本集已有成片。 */
@@ -631,7 +622,7 @@ async function followDelivery(
     return;
   }
   // 换手到页面上做完的，以页面的结果为准。
-  if (!run.film && (await handmadeFilm(projectId))) return "done";
+  if (!run.film && (await handmadeFilm(item.userId, source))) return "done";
   const label = `第 ${source.episode} 集`;
   const base = {
     deliveryId: id,
@@ -823,7 +814,7 @@ async function followHandmade(
       return;
     }
   }
-  if (await handmadeFilm(projectId)) return "done";
+  if (await handmadeFilm(item.userId, source)) return "done";
   const href = "/video-generation/" + encodeURIComponent(projectId);
   const result = task
     ? { text: "整集合成没有完成。", href }
@@ -1179,14 +1170,21 @@ async function advanceEpisode(
   const deliveries = await deliveriesOf(item.userId, source.boardId);
   const full = deliveries.find((d) => d.full);
   const sample = deliveries.find((d) => !d.full);
+  // 作者自己从头做完的一集不再出图，也不再算进报价。
+  if (!deliveries.length && (await handmadeFilm(item.userId, source)))
+    return "done";
   let sampled = false;
   const later = async () => {
+    const made = await episodeVideos(
+      item.userId,
+      rest.map((s) => s.boardId)
+    );
     const current = await listOf(item.userId, draft.id, source.episode);
     return laterCost(
       item,
       draft.id,
       wantedImages(current).map((i) => i.assetId ?? i.name),
-      rest
+      rest.filter((s) => !made.get(s.boardId)?.film)
     );
   };
   if (full ?? sample) {

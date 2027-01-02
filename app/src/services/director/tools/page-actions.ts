@@ -7,6 +7,14 @@ export type PageActionContext = {
   workspaceId: string;
   /** 作者本轮的原话。删除等不能撤回的操作只认原话。 */
   message: string;
+  /** 作者正开着哪一集、哪一段。没说第几集时按它来。 */
+  page?: {
+    episode?: number;
+    /** 视频页的第几段。 */
+    clip?: number;
+    /** 剪辑里从头数的第几段。 */
+    cut?: number;
+  };
 };
 
 /** 一个页面功能交给创作 Agent 用时的说明。界面和 Agent 调用同一个服务。 */
@@ -99,7 +107,7 @@ export const storyboardActionInputs = {
   storyboard_settings: z
     .object({
       episode: episode.optional(),
-      aspect: z.enum(["9:16", "16:9"]).optional(),
+      aspect: z.enum(["9:16", "16:9", "1:1"]).optional(),
       clipSeconds: z.number().int().min(1).max(60).optional(),
       minSeconds: z.number().int().min(1).max(600).optional(),
       maxSeconds: z.number().int().min(1).max(600).optional(),
@@ -145,7 +153,19 @@ export const assetsActionInputs = {
   check_assets: z.object({ episode: episode.optional() }).strict(),
   edit_asset: z.object({ ...asset, change: text.max(1000) }).strict(),
   choose_asset_image: z
-    .object({ ...asset, number: z.number().int().min(1).max(20).optional() })
+    .object({
+      ...asset,
+      number: z.number().int().min(1).max(20).optional(),
+      image: text.max(60).optional(),
+    })
+    .strict(),
+  rename_asset_image: z
+    .object({
+      ...asset,
+      number: z.number().int().min(1).max(20).optional(),
+      image: text.max(60).optional(),
+      to: z.string().trim().max(40),
+    })
     .strict(),
   set_asset_voice: z.object({ ...asset, voice: text.max(120) }).strict(),
   add_asset_look: z
@@ -156,6 +176,196 @@ export const assetsActionInputs = {
       episode: episode.optional(),
       name: text.max(120).optional(),
       tool: z.enum(["episode", "all", "upload", "looks", "sets", "import"]),
+    })
+    .strict(),
+};
+
+const clip = z.number().int().min(1).max(100);
+const clipAsset = {
+  episode: episode.optional(),
+  clip: clip.optional(),
+  name: text.max(120),
+};
+export const videoActionInputs = {
+  check_video: z.object({ episode: episode.optional() }).strict(),
+  use_clip_asset: z
+    .object({ ...clipAsset, look: text.max(120).optional() })
+    .strict(),
+  drop_clip_asset: z.object(clipAsset).strict(),
+  edit_clip_text: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      change: text.max(1000),
+    })
+    .strict(),
+  clip_settings: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      every: z.boolean().optional(),
+      seconds: z.number().int().min(1).max(60).optional(),
+      aspect: z.enum(["9:16", "16:9", "1:1", "21:9", "4:3", "3:4"]).optional(),
+      takes: z.number().int().min(1).max(4).optional(),
+      model: text.max(120).optional(),
+    })
+    .strict(),
+  shoot_clips: z
+    .object({
+      episode: episode.optional(),
+      clips: z.array(clip).min(1).max(100).optional(),
+      trial: z.boolean().optional(),
+    })
+    .strict(),
+  use_takes: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      take: z.number().int().min(1).max(50).optional(),
+    })
+    .strict(),
+  open_video_tool: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      tool: z.enum([
+        "page",
+        "words",
+        "voices",
+        "check",
+        "blocking",
+        "history",
+        "import",
+        "jimeng",
+        "download",
+        "defaults",
+      ]),
+    })
+    .strict(),
+};
+
+const toggle = z.enum(["on", "off"]);
+const seconds = z.number().min(0).max(3600);
+const percent = z.number().min(0).max(100).optional();
+export const editActionInputs = {
+  check_edit: z.object({ episode: episode.optional() }).strict(),
+  fill_edit: z.object({ episode: episode.optional() }).strict(),
+  edit_clip: z
+    .object({
+      episode: episode.optional(),
+      clip: z.number().int().min(1).max(500).optional(),
+      cutStart: seconds.optional(),
+      cutEnd: seconds.optional(),
+      speed: z.number().min(0.25).max(4).optional(),
+      subtitle: z.string().trim().max(500).optional(),
+      filter: z
+        .enum([
+          "none",
+          "bw",
+          "vivid",
+          "sepia",
+          "cold",
+          "warm",
+          "vignette",
+          "blur",
+          "oldfilm",
+          "sharpen",
+          "vintage",
+          "tealorange",
+          "dreampurple",
+        ])
+        .optional(),
+      sound: text.max(40).optional(),
+      soundAt: seconds.optional(),
+      bigWords: z.boolean().optional(),
+      moveTo: z.number().int().min(1).max(500).optional(),
+      copy: z.boolean().optional(),
+      remove: z.boolean().optional(),
+    })
+    .strict(),
+  edit_style: z
+    .object({
+      episode: episode.optional(),
+      music: z
+        .enum([
+          "off",
+          "calm",
+          "tension",
+          "upbeat",
+          "suspense",
+          "epic",
+          "sad",
+          "romance",
+        ])
+        .optional(),
+      musicVolume: z
+        .union([z.number().min(0).max(100), z.enum(["lower", "higher"])])
+        .optional(),
+      subtitleSize: z.enum(["small", "normal", "large", "huge"]).optional(),
+      subtitlePosition: z.enum(["top", "middle", "bottom"]).optional(),
+      opening: toggle.optional(),
+      ending: toggle.optional(),
+      grade: z
+        .enum(["off", "warm-nostalgic", "cold-steel", "vivid-anime"])
+        .optional(),
+      transition: z.enum(["none", "fade", "fadeblack", "fadewhite"]).optional(),
+    })
+    .strict(),
+  export_film: z
+    .object({
+      episode: episode.optional(),
+      quality: z.enum(["1080p", "720p", "480p"]).optional(),
+      subtitles: z.boolean().optional(),
+      audio: z.boolean().optional(),
+      format: z.enum(["mp4", "webm"]).optional(),
+      anyway: z.boolean().optional(),
+    })
+    .strict(),
+  record_performance: z
+    .object({
+      episode: episode.optional(),
+      completedPercent: percent,
+      threeSecondPercent: percent,
+      averageWatchSeconds: seconds.optional(),
+      interactionPercent: percent,
+      sharePercent: percent,
+      points: z
+        .array(
+          z.object({
+            second: seconds.int(),
+            percent: z.number().min(0).max(100),
+          })
+        )
+        .max(120)
+        .optional(),
+      change: z.string().trim().max(500).optional(),
+    })
+    .strict(),
+  open_edit_tool: z
+    .object({
+      episode: episode.optional(),
+      tool: z.enum([
+        "page",
+        "upload",
+        "bgm",
+        "stickers",
+        "watermark",
+        "cover",
+        "disclosure",
+        "draft",
+        "delivery",
+        "exports",
+        "data",
+      ]),
+    })
+    .strict(),
+};
+
+export const modelActionInputs = {
+  choose_model: z
+    .object({
+      kind: z.enum(["text", "image", "video"]),
+      model: text.max(80).optional(),
     })
     .strict(),
 };

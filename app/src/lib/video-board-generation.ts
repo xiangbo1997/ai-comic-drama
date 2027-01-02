@@ -36,6 +36,7 @@ export function videoBoardInputCheck(
     | "predecessorCardId"
     | "direction"
     | "generationPlan"
+    | "promptEdited"
     | "shotSources"
   > & { references?: VideoBoardReference[] },
   compiled: { attachments: VideoBoardReference[]; submissionPrompt?: string },
@@ -76,9 +77,9 @@ export function videoBoardInputCheck(
   }
   const issue =
     card.startImageReferenceId && card.predecessorCardId
-      ? "起画图和前卡尾帧只能选一个，请在本卡设置中取消一项。"
+      ? "开场画面和“接着上一段拍”只能选一个，请在“怎么拍”里去掉一个。"
       : !config
-        ? "请选择可用的视频模型，再生成本卡。"
+        ? "请先选一个视频模型，还没有的话去模型配置里加。"
         : videoBoardGenerationIssue({
             protocol: config.protocol ?? "",
             model: config.model,
@@ -105,16 +106,16 @@ export function videoBoardGenerationIssue(input: {
   promptLength?: number;
 }): string | null {
   if (!input.images && !(input.protocol === "muse2api" && input.hasVideo))
-    return "请先选择至少一张已核对的参考图。";
+    return "请先放上至少一张人物或场景的图。";
   if (
     input.images > imageLimit(input) &&
     imageLimit(input) > 1 &&
     imageLimit(input) >= VIDEO_BOARD_MAX_IMAGES
   )
-    return `本卡最多提交 ${imageLimit(input)} 张图片，请移除 ${input.images - imageLimit(input)} 张图片或拆分卡片。`;
+    return `这一段最多发 ${imageLimit(input)} 张图，请去掉 ${input.images - imageLimit(input)} 张。`;
   if (input.protocol === "jimeng-cli") {
     if (input.hasStart)
-      return "即梦直出通道只接收普通参考图，请将画面来源改为按参考素材构图。";
+      return "即梦只照参考图来构图，不收开场画面。请在“怎么拍”里把开场画面改回不指定。";
     const issue = jimengVideoInputIssue(input);
     if (issue) return issue;
     const limit =
@@ -130,17 +131,18 @@ export function videoBoardGenerationIssue(input: {
   if (input.protocol === "muse2api")
     return museInputIssue(input.duration, input.images);
   if (input.hasCharacterSheet)
-    return "此通道只接收起画图。请选择支持角色参考的即梦直出、Muse 或 MiniMax H3 通道。";
+    return "这个视频模型只收开场画面，用不了人物拼图。请换支持多张参考图的模型，比如即梦、Muse 或 MiniMax H3。";
   if (input.images > 1)
-    return "此通道当前仅支持单张起画图，请换 Muse 或明确移除其他图片引用。";
+    return "这个视频模型一次只收一张图。请只留一张，或者换支持多张参考图的模型。";
   if (!input.hasStart)
-    return "请将一张参考图设为起画图，或选择 Muse 多图模式。";
+    return "请在“怎么拍”里选一张图当开场画面，或者换支持多张参考图的模型。";
   if (
     /seedance/i.test(input.model) &&
     (input.duration < 4 || input.duration > 10)
   )
-    return "当前 Seedance 起画图模式支持4–10秒。";
-  if (input.duration > 15) return "当前起画图通道最多支持15秒，请拆分卡片。";
+    return "这个视频模型一段只能拍 4 到 10 秒，请改一下时长。";
+  if (input.duration > 15)
+    return "这个视频模型一段最多拍 15 秒，请把这一段改短。";
   return null;
 }
 export function videoBoardFailureStatus(

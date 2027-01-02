@@ -114,14 +114,14 @@ it.each([undefined, 900_000])(
 it.each([4, 16, 5.5])("%s秒出站前拒绝，不静默吸附", async (duration) => {
   await expect(
     minimax2apiVideo.generateVideo({ ...options, duration }, config)
-  ).rejects.toThrow("5–15");
+  ).rejects.toThrow("5 到 15");
   expect(deps.fetch).not.toHaveBeenCalled();
 });
 it("H3 Max拒绝普通资产参考，H3保留参考列表", async () => {
   const referenceImages = ["https://images.example/person.png"];
   await expect(
     minimax2apiVideo.generateVideo({ ...options, referenceImages }, config)
-  ).rejects.toThrow("普通参考图");
+  ).rejects.toThrow("要用多张参考图请换");
   expect(deps.fetch).not.toHaveBeenCalled();
   complete();
   await minimax2apiVideo.generateVideo(
@@ -212,14 +212,14 @@ it("画板检查时长与起画身份", () => {
     images: 1,
     hasStart: false,
   };
-  expect(videoBoardGenerationIssue(input)).toContain("起画图");
+  expect(videoBoardGenerationIssue(input)).toContain("开场画面");
   expect(videoBoardGenerationIssue({ ...input, hasStart: true })).toBeNull();
   expect(
     videoBoardGenerationIssue({ ...input, hasStart: true, duration: 4 })
-  ).toContain("5–15");
+  ).toContain("5 到 15");
   expect(
     videoBoardGenerationIssue({ ...input, hasStart: true, images: 2 })
-  ).toContain("普通参考图");
+  ).toContain("要用多张参考图请换");
 });
 
 it("参考域名解析指向内网时在网关提交前拦截", async () => {

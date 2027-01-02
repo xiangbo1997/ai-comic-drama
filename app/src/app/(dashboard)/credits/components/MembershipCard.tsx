@@ -11,7 +11,8 @@ const stateLabels = {
   cancelled: "已取消",
 };
 
-export function MembershipCard() {
+/** canRenew：没有可用的支付方式时不给续费按钮，点了也没有地方付款。 */
+export function MembershipCard({ canRenew = true }: { canRenew?: boolean }) {
   const query = useQuery({
     queryKey: ["membership"],
     queryFn: async () => {
@@ -27,7 +28,7 @@ export function MembershipCard() {
   return (
     <section
       aria-label="会员状态"
-      className="bg-card mb-8 flex flex-wrap items-center justify-between gap-4 rounded-xl p-6"
+      className="bg-card flex flex-wrap items-center justify-between gap-4 rounded-xl p-5"
     >
       <div className="flex min-w-0 items-start gap-3">
         <BadgeCheck size={24} className="text-primary shrink-0" />
@@ -66,6 +67,7 @@ export function MembershipCard() {
           {query.isFetching ? "正在读取…" : "重新读取"}
         </Button>
       ) : (
+        canRenew &&
         (membership.state !== "active" || membership.expiringSoon) && (
           <Button
             type="button"

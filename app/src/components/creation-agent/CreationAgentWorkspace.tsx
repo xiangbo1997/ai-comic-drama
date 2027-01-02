@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { JimengCanvasPanel } from "@/components/video-board/JimengCanvasPanel";
 import { StoryDirectionCard } from "./StoryDirectionCard";
 import {
@@ -14,8 +15,11 @@ import { ProductionPanel, ProductionStatus } from "./ProductionPanel";
 import type { GuideIntent } from "@/lib/director-guide";
 import { DirectorDelivery } from "./DirectorDelivery";
 import { MusePerformance } from "./MusePerformance";
-import { ClipLimit } from "./ClipLimit";
+import { ClipDefault, ClipLimit } from "./ClipLimit";
+import { STYLE_PACK_OPTIONS } from "@/lib/prompts/style-packs";
 import { clipAnswer, type ClipSelection } from "@/lib/segment-planning";
+import { editPageHref } from "@/lib/edit-page";
+import { ASPECT_LABELS } from "@/lib/timed-storyboard";
 import { creationStepLink } from "@/lib/screenplay/creation-requirements";
 import { DirectorPanel } from "@/components/project-assistant/DirectorPanel";
 import { AssistantMarkdown } from "@/components/project-assistant/AssistantMarkdown";
@@ -23,6 +27,8 @@ import { ProductionBatchesPanel } from "./ProductionBatchesPanel";
 import { takeStart } from "@/lib/home-idea";
 import { readthrough } from "@/lib/screenplay/readthrough";
 import { workSteps, type WorkStep } from "@/lib/work-progress";
+import { workNames } from "@/lib/same-name";
+import { EpisodeList, EpisodeMade } from "./EpisodeList";
 import { WorkProgress } from "./WorkProgress";
 import {
   prepareVideoMessage,
@@ -407,6 +413,9 @@ function AccountWorkspace({
   );
   const last = snapshot?.turns.findLast((turn) => turn.role !== "director");
   const notice = snapshot?.writingNotice;
+  const filmed = (notice?.episodes ?? []).filter(
+    ({ stage, projectId }) => stage === "done" && projectId
+  );
   const currentScript = run && !readError ? snapshot?.currentScript : undefined;
   const handoff = currentScript && notice?.handoff;
   const readingPanel = useRef<HTMLElement>(null);
@@ -1010,8 +1019,6 @@ function AccountWorkspace({
     snapshot?.currentScript
   );
   const workspaceId = fullScript?.workspaceId ?? localWorkspace;
-  const singleEpisode =
-    !batches && (fullScript?.total ?? run?.brief.episodeCount) === 1;
   const scriptHref = fullScript
     ? fullScriptHref(fullScript.workspaceId)
     : localWorkspace &&
@@ -1021,12 +1028,12 @@ function AccountWorkspace({
     workspaceId !== localWorkspace &&
     !!run?.serialProgress;
   const work = notice?.work;
+  const projectNames = workNames(snapshot?.projects ?? []);
   const showWork = !!run || nodes.length > 0;
   const steps = workSteps(work, nodes, !!handoff && !handoff.confirmed);
   const doing = steps.find((step) => step.state === "now");
   const planMessage = "规划全剧成片，每集一个 MP4";
   const assetPlanMessage = "素材提取 Agent 分析一下";
-  const planning = activeMessage === planMessage;
   const planningAssets = activeMessage === assetPlanMessage;
   const running = active.has(run?.status ?? "");
   // 当前提问和旧制作任务相互独立。只有相关任务的结果和需要用户决定的事项进入对话。
@@ -1196,9 +1203,35 @@ function AccountWorkspace({
                 "Agent 创作"}
             </h1>
             {run && (
-              <p className="mt-1 text-xs text-zinc-400">
-                {run.brief.aspectRatio} · {run.brief.style}
-              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
+                <span>
+                  {ASPECT_LABELS[run.brief.aspectRatio]} ·{" "}
+                  {STYLE_PACK_OPTIONS.find((o) => o.value === run.brief.style)
+                    ?.label ?? run.brief.style}
+                </span>
+                <ClipDefault
+                  key={run.id}
+                  value={run.clipSec ?? 15}
+                  disabled={sending || pending || !!readError}
+                  onApply={async (clipSec) => {
+                    await request(endpoint, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        runId: run.id,
+                        previous: run.clipSec ?? 15,
+                        clipSec,
+                      }),
+                    });
+                    setSnapshot((s) =>
+                      s?.run?.id === run.id
+                        ? { ...s, run: { ...s.run, clipSec } }
+                        : s
+                    );
+                    setRefreshToken((t) => t + 1);
+                  }}
+                />
+              </div>
             )}
           </div>
           <button
@@ -1213,18 +1246,18 @@ function AccountWorkspace({
           {snapshot?.projects.length ? (
             <select
               className="min-w-0 rounded-lg border border-zinc-700 bg-[#181c23] px-3 py-2 text-sm max-sm:flex-1 sm:max-w-48"
-              aria-label="切换创作项目"
+              aria-label="换一部作品"
               value={projectSelected}
               onChange={(event) => {
                 if (event.target.value) chooseThread(event.target.value);
               }}
             >
               <option value="" disabled>
-                {run ? "切换项目" : "打开已有项目"}
+                {run ? "换一部作品" : "打开以前的作品"}
               </option>
               {snapshot.projects.map((project) => (
                 <option key={project.id} value={project.thread}>
-                  {project.title}
+                  {projectNames.get(project.id)}
                 </option>
               ))}
             </select>
@@ -1240,7 +1273,7 @@ function AccountWorkspace({
             }}
           >
             <Plus size={16} />
-            新项目
+            新作品
           </Button>
         </header>
         {(managing || (run && snapshot?.production)) && (
@@ -1263,30 +1296,6 @@ function AccountWorkspace({
                       setModel({ configId, modelId })
                     }
                   />
-                  {run && (
-                    <ClipLimit
-                      key={run.id}
-                      initial={run.clipSec ?? 15}
-                      disabled={sending || pending || !!readError}
-                      onApply={async (clipSec) => {
-                        await request(endpoint, {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            runId: run.id,
-                            previous: run.clipSec ?? 15,
-                            clipSec,
-                          }),
-                        });
-                        setSnapshot((s) =>
-                          s?.run?.id === run.id
-                            ? { ...s, run: { ...s.run, clipSec } }
-                            : s
-                        );
-                        setRefreshToken((t) => t + 1);
-                      }}
-                    />
-                  )}
                 </div>
                 {!open && feedback}
                 {runNotice}
@@ -1313,52 +1322,6 @@ function AccountWorkspace({
             {managing && (
               <>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-                  {!series && !batches && !(run && singleEpisode) && (
-                    <button
-                      type="button"
-                      className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline disabled:opacity-60"
-                      disabled={!snapshot || sending || pending || !!readError}
-                      aria-busy={planning || undefined}
-                      onClick={() => {
-                        if (run) {
-                          void send(
-                            planMessage,
-                            undefined,
-                            undefined,
-                            "production"
-                          );
-                          return;
-                        }
-                        setOpen(true);
-                        setMessage((value) =>
-                          value.includes(planMessage)
-                            ? value
-                            : (value ? value + "\n" : "") + planMessage + "。\n"
-                        );
-                        setFocusRequest((value) => value + 1);
-                      }}
-                    >
-                      <Film size={15} aria-hidden="true" />
-                      {planning
-                        ? "正在规划全剧成片…"
-                        : "一次做完全剧，先看计划"}
-                    </button>
-                  )}
-                  {!batches &&
-                    localWorkspace &&
-                    (!singleEpisode || !!series || readingSuccessor) && (
-                      <a
-                        href={`/screenplays/${encodeURIComponent(localWorkspace)}/series`}
-                        className="inline-flex min-h-10 items-center gap-1 text-sky-200 hover:underline"
-                      >
-                        <Layers3 size={15} aria-hidden />
-                        {readingSuccessor
-                          ? "原版的全剧进度和下载"
-                          : fullScript && workspaceId !== localWorkspace
-                            ? "本批的进度和下载"
-                            : "全剧进度和下载"}
-                      </a>
-                    )}
                   {!series && !batches && run?.result && (
                     <button
                       type="button"
@@ -1380,6 +1343,20 @@ function AccountWorkspace({
                   )}
                 </div>
                 {!series && <AssetDecisions decisions={decisions} />}
+                {filmed.length > 0 && (
+                  <p className="flex flex-wrap items-center gap-x-4 text-sm">
+                    发布后的播放数据
+                    {filmed.map(({ episode, projectId }) => (
+                      <Link
+                        key={projectId}
+                        className="inline-flex min-h-10 items-center text-sky-200 hover:underline"
+                        href={editPageHref(projectId!, { tool: "data" })}
+                      >
+                        填第 {episode} 集
+                      </Link>
+                    ))}
+                  </p>
+                )}
                 {run && (
                   <DirectorPanel
                     key={thread + run.id}
@@ -1427,6 +1404,23 @@ function AccountWorkspace({
               />
             )}
             {!open && nextStep}
+            {notice?.episodes &&
+              notice.episodes.length > 1 &&
+              !series &&
+              !batches && (
+                <EpisodeList
+                  key={"episodes:" + run?.id}
+                  episodes={notice.episodes}
+                  busy={!!notice.making}
+                  disabled={
+                    sending || pending || !!readError || !canHandleWriting
+                  }
+                  say={(text) => {
+                    openChat();
+                    void send(text);
+                  }}
+                />
+              )}
           </div>
         )}
         <div role="region" aria-label="创作画布" className="p-4 pb-24 sm:p-6">
@@ -1435,8 +1429,13 @@ function AccountWorkspace({
               {stages.map(({ type, label, icon: Icon }, index) => {
                 const { state, note } = steps[index];
                 const list = visibleNodes.filter((node) => node.type === type);
+                // 在视频页、剪辑页做的，也能从这里看和下载。
+                const made = (notice?.episodes ?? []).filter((e) =>
+                  type === "video" ? e.video : type === "export" && e.film
+                );
                 const empty =
                   !list.length &&
+                  !made.length &&
                   !(type === "asset" && savedAssets.length) &&
                   !(type === "script" && scriptHref);
                 return (
@@ -1480,11 +1479,15 @@ function AccountWorkspace({
                         <ExternalLink size={12} aria-hidden />
                       </a>
                     )}
+                    {!list.length &&
+                      made.map((row) => (
+                        <EpisodeMade key={row.episode} row={row} type={type} />
+                      ))}
                     {type === "asset" && savedAssets.length > 0 && (
                       <div className="my-3 space-y-2 text-xs leading-5 text-zinc-300">
                         <p role="status">
                           {shownAssets.length
-                            ? `已有图片 ${pictured}/${shownAssets.length}`
+                            ? `${shownAssets.length} 样里 ${pictured} 样有图${pictured < shownAssets.length && work && ["ready", "shooting", "done"].includes(work.stage) ? "，要用的已经齐了" : ""}`
                             : "本次筛选没有保留项"}
                         </p>
                         {currentSkipped === null && (
@@ -1657,17 +1660,23 @@ function AccountWorkspace({
       </div>
 
       {!open && (
-        <Button
-          className={`fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-40 h-11 md:left-auto ${nextStep ? "border border-sky-700 bg-[#1b2532] text-sky-100 hover:bg-[#243246]" : "bg-sky-300 text-[#101820] hover:bg-sky-200"}`}
-          onClick={() => {
-            if (seriesDetails.current) seriesDetails.current.open = false;
-            setOpen(true);
-            setFocusRequest((value) => value + 1);
-          }}
-        >
-          <MessageSquare size={17} />与 Agent 对话
-          {pending ? " · 处理中" : notice?.request ? " · " + notice.title : ""}
-        </Button>
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-800 bg-[#101318] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:inset-x-auto md:right-4 md:bottom-4 md:border-0 md:bg-transparent md:p-0">
+          <Button
+            className={`h-11 w-full ${nextStep ? "border border-sky-700 bg-[#1b2532] text-sky-100 hover:bg-[#243246]" : "bg-sky-300 text-[#101820] hover:bg-sky-200"}`}
+            onClick={() => {
+              if (seriesDetails.current) seriesDetails.current.open = false;
+              setOpen(true);
+              setFocusRequest((value) => value + 1);
+            }}
+          >
+            <MessageSquare size={17} />与 Agent 对话
+            {pending
+              ? " · 处理中"
+              : notice?.request
+                ? " · " + notice.title
+                : ""}
+          </Button>
+        </div>
       )}
 
       {open && (
@@ -2296,6 +2305,11 @@ function AccountWorkspace({
                             </div>
                           )}
                         {turn.receipt.prepareVideo &&
+                          // 已经开拍或拍好时，不再催着核图报价。
+                          !notice?.episodes?.some(
+                            ({ episode, projectId }) =>
+                              episode === 1 && projectId
+                          ) &&
                           (last?.id === turn.id ||
                             (activeMessage === prepareVideoMessage &&
                               snapshot?.turns.at(-2)?.id === turn.id)) && (
@@ -2323,7 +2337,7 @@ function AccountWorkspace({
                                 {activeMessage === prepareVideoMessage
                                   ? "正在核对参考图和费用…"
                                   : turn.receipt.museRetry
-                                    ? "重新核价 1-1 九镜"
+                                    ? "重新报价 1-1 九镜"
                                     : prepareVideoMessage}
                               </button>
                             </div>
@@ -3056,14 +3070,26 @@ function WritingNoticeCard({
   choose?: () => void;
   submit: (request: AgentWritingRequest) => void;
 }) {
-  const { request: action, issues, selection, changes } = notice;
+  const { issues, selection, changes } = notice;
+  const action = notice.optionsFirst ? undefined : notice.request;
   const waiting = !!action && busy === writingRequestMessages[action.action];
   const reasking = busy === writingRequestMessages.ask;
   const [expanded, setExpanded] = useState(false);
   const nextStepId = useId();
   const details = !!(issues?.length || changes?.length || selection);
   // 没有专用操作时，第一项就是推荐的主按钮。
-  const options = notice.options ?? [];
+  const options = [
+    ...(notice.options ?? []),
+    ...(notice.optionsFirst && notice.request
+      ? [
+          {
+            label: "让 Agent 接着改写",
+            hint: "会按故事需求改写正文，文字模型可能计费。",
+            request: notice.request,
+          },
+        ]
+      : []),
+  ];
   return (
     <section
       ref={panelRef}
@@ -3682,7 +3708,7 @@ function CanvasCard({
               ? "打开" + node.title
               : node.type === "export"
                 ? "播放或下载"
-                : node.type === "video" && node.href.endsWith("/video-edit")
+                : node.type === "video" && node.href.includes("/video-edit")
                   ? "打开剪辑"
                   : node.type === "asset"
                     ? node.image

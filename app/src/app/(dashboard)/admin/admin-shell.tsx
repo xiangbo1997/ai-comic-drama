@@ -29,20 +29,25 @@ import { adminFetch } from "@/lib/admin-client";
 import { cn } from "@/lib/utils";
 
 const navItems = [
-  { href: "/admin", label: "仪表盘", icon: LayoutDashboard, exact: true },
+  { href: "/admin", label: "总览", icon: LayoutDashboard, exact: true },
   { href: "/admin/users", label: "用户", icon: Users, exact: false },
   { href: "/admin/orders", label: "订单", icon: Receipt, exact: false },
   { href: "/admin/credits", label: "积分流水", icon: Coins, exact: false },
   { href: "/admin/billing", label: "账单核对", icon: Scale, exact: false },
   {
     href: "/admin/writing-skills",
-    label: "剧本内置 Skill",
+    label: "写作方法",
     icon: BookOpen,
     exact: false,
   },
-  { href: "/admin/settings", label: "系统设置", icon: Settings, exact: false },
-  { href: "/admin/ops", label: "运维", icon: Wrench, exact: false },
-  { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
+  {
+    href: "/admin/settings",
+    label: "积分和价格",
+    icon: Settings,
+    exact: false,
+  },
+  { href: "/admin/ops", label: "服务器", icon: Wrench, exact: false },
+  { href: "/admin/audit", label: "操作记录", icon: ScrollText, exact: false },
 ];
 
 export default function AdminShell({
@@ -62,7 +67,7 @@ export default function AdminShell({
   }).data?.count;
 
   return (
-    <div className="container mx-auto flex flex-col gap-6 px-6 py-6 md:flex-row">
+    <div className="container mx-auto flex flex-col gap-6 px-4 py-6 sm:px-6 md:flex-row">
       <aside className="md:w-52 md:shrink-0">
         <div className="mb-4 flex items-center gap-2 px-3">
           <ShieldCheck size={18} className="text-primary" />
@@ -75,7 +80,7 @@ export default function AdminShell({
             </span>
           )}
         </div>
-        <nav className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
+        <nav className="grid grid-cols-3 gap-1 md:flex md:flex-col">
           {navItems.map((item) => {
             const Icon = item.icon;
             // 仪表盘挂在 /admin 根路径，必须精确匹配，否则所有子页都会把它点亮
@@ -87,13 +92,13 @@ export default function AdminShell({
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition",
+                  "flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition md:min-h-0",
                   isActive
                     ? "bg-secondary text-foreground font-medium"
                     : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
                 )}
               >
-                <Icon size={16} />
+                <Icon size={16} className="max-md:hidden" />
                 {item.label}
                 {item.href === "/admin/billing" && !!pendingBills && (
                   <span

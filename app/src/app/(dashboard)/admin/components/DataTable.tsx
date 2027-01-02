@@ -6,6 +6,8 @@
  * 列定义驱动渲染，自带加载 / 空 / 错误三态。后台各模块（用户、订单、流水）
  * 的表格形态一致，抽在这里避免三份各写一遍骨架屏与空态文案。
  *
+ * 宽度小于 768px 时每行显示成一张卡片。
+ *
  * 刻意**不做**排序、分页、列宽拖拽：分页由调用方在表格外自行组织（游标与
  * 页码策略各模块不同），塞进来只会让这个组件变成谁都不敢改的怪物。
  */
@@ -52,8 +54,8 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   return (
     <div className="border-border overflow-x-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="bg-secondary/50">
+      <table className="w-full text-sm max-md:block">
+        <thead className="bg-secondary/50 max-md:hidden">
           <tr>
             {columns.map((col) => (
               <th
@@ -68,12 +70,15 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-md:block">
           {isLoading &&
             Array.from({ length: SKELETON_ROWS }).map((_, i) => (
-              <tr key={`skeleton-${i}`} className="border-border border-t">
+              <tr
+                key={`skeleton-${i}`}
+                className="border-border border-t max-md:block"
+              >
                 {columns.map((col) => (
-                  <td key={col.key} className="px-4 py-3">
+                  <td key={col.key} className="px-4 py-3 max-md:block">
                     <div className="bg-secondary h-4 w-full animate-pulse rounded" />
                   </td>
                 ))}
@@ -81,10 +86,10 @@ export function DataTable<T>({
             ))}
 
           {!isLoading && error && (
-            <tr className="border-border border-t">
+            <tr className="border-border border-t max-md:block">
               <td
                 colSpan={columns.length}
-                className="text-destructive px-4 py-10 text-center"
+                className="text-destructive px-4 py-10 text-center max-md:block"
               >
                 {error}
               </td>
@@ -92,10 +97,10 @@ export function DataTable<T>({
           )}
 
           {!isLoading && !error && rows.length === 0 && (
-            <tr className="border-border border-t">
+            <tr className="border-border border-t max-md:block">
               <td
                 colSpan={columns.length}
-                className="text-muted-foreground px-4 py-10 text-center"
+                className="text-muted-foreground px-4 py-10 text-center max-md:block"
               >
                 {emptyText}
               </td>
@@ -109,15 +114,25 @@ export function DataTable<T>({
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 className={cn(
-                  "border-border border-t",
+                  "border-border border-t max-md:block max-md:px-4 max-md:py-2 max-md:first:border-t-0",
                   onRowClick && "hover:bg-secondary/40 cursor-pointer"
                 )}
               >
                 {columns.map((col) => (
                   <td
                     key={col.key}
-                    className={cn("px-4 py-3 align-middle", col.className)}
+                    className={cn(
+                      "px-4 py-3 align-middle",
+                      // 手机上一行变成一张卡片，每格前面带列名，不用左右拖
+                      "max-md:flex max-md:max-w-none max-md:items-baseline max-md:justify-between max-md:gap-4 max-md:px-0 max-md:py-1.5 max-md:text-right",
+                      col.className
+                    )}
                   >
+                    {col.header !== "" && (
+                      <span className="text-muted-foreground shrink-0 font-sans text-xs md:hidden">
+                        {col.header}
+                      </span>
+                    )}
                     {col.render(row)}
                   </td>
                 ))}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Receipt, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import {
   fetchRecentOrders,
   ORDER_STATUS_LABELS,
@@ -13,8 +13,8 @@ import {
 
 /** 状态 → Badge 语义配色（走文字色阶，与卡内其余文案统一） */
 const STATUS_COLOR: Record<string, string> = {
-  PAID: "text-green-400",
-  REFUNDED: "text-yellow-400",
+  PAID: "text-emerald-600 dark:text-emerald-400",
+  REFUNDED: "text-amber-700 dark:text-amber-400",
   PENDING: "text-muted-foreground",
   CANCELLED: "text-muted-foreground",
   EXPIRED: "text-muted-foreground",
@@ -29,11 +29,7 @@ export function RecentOrdersCard() {
   const orders = data?.orders ?? [];
 
   return (
-    <div className="bg-card mb-8 rounded-xl p-6">
-      <div className="mb-4 flex items-center gap-3">
-        <Receipt size={24} className="text-primary" />
-        <h2 className="text-lg font-semibold">最近订单</h2>
-      </div>
+    <div>
       {isLoading ? (
         <div className="flex justify-center py-6">
           <Loader2 size={24} className="text-muted-foreground animate-spin" />
@@ -47,7 +43,7 @@ export function RecentOrdersCard() {
           暂无订单记录
         </p>
       ) : (
-        <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
+        <div className="space-y-1">
           {orders.map((order) => (
             <div
               key={order.id}

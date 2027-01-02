@@ -89,7 +89,9 @@ export async function handoffWritingUnit(
       return {
         producerRunId: existing.producerRunId,
         projectId: existing.projectId,
-        url: `/projects?producerRun=${encodeURIComponent(existing.producerRunId)}`,
+        url: existing.projectId
+          ? `/editor/${encodeURIComponent(existing.projectId)}`
+          : "/video-generation",
         reused: true,
       };
     const text = revision.text;
@@ -320,7 +322,7 @@ export async function handoffWritingUnit(
     return {
       producerRunId: draft.id,
       projectId: project.id,
-      url: `/projects?producerRun=${encodeURIComponent(draft.id)}`,
+      url: `/editor/${encodeURIComponent(project.id)}`,
       reused: false,
     };
   };

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMore } from "./video-studio-page";
 
 const card = {
   id: "door",
@@ -101,7 +102,7 @@ for (const width of [375, 1366]) {
               {
                 code: "REFERENCES_MISSING",
                 message: "回到屋内缺少参考图",
-                action: "打开素材引用",
+                action: "去放图",
                 shotId: "room",
               },
             ],
@@ -110,33 +111,37 @@ for (const width of [375, 1366]) {
       });
     });
     await page.goto("/video-board.html?workspace=video-generation");
-    const inspect = page.getByRole("button", { name: "制作预检", exact: true });
+    await openMore(page, "逐项核对");
+    const inspect = page.getByRole("button", { name: "拍前检查", exact: true });
     await expect(inspect).toBeVisible();
     expect(requests).toBe(0);
     await inspect.click();
     await expect(
-      page.getByRole("button", { name: "正在读取预检…" })
+      page.getByRole("button", { name: "正在检查…" })
     ).toBeDisabled();
     release();
-    const preflight = page.getByRole("region", { name: "制作预检" });
+    const preflight = page.getByRole("region", { name: "拍前检查" });
     await expect(preflight).toContainText("读取失败");
-    await page.getByRole("button", { name: "重新读取预检" }).click();
+    await page.getByRole("button", { name: "重新检查" }).click();
     await expect(preflight).toContainText("回到屋内缺少参考图");
-    await preflight.getByText(/预计 24 积分/).click();
+    await preflight.getByText(/大约.*24 积分/).click();
     await expect(preflight.getByText("8 积分", { exact: true })).toBeVisible();
-    await preflight.getByRole("button", { name: "定位镜头卡" }).click();
-    await expect(page.locator("#video-card-room")).toBeVisible();
-    await page.getByRole("button", { name: "比较视频候选" }).click();
-    const compare = page.getByRole("region", { name: "候选状态总览" });
-    await expect(compare).toContainText("暂无可播放");
+    await preflight.getByRole("button", { name: "去这一段" }).click();
+    await expect(page.getByLabel("看第 2 段")).toHaveAttribute(
+      "aria-current",
+      "step"
+    );
+    await page.getByRole("button", { name: "几条放一起对比" }).click();
+    const compare = page.getByRole("region", { name: "几条放一起对比" });
+    await expect(compare).toContainText("还没有拍好的");
     await compare.getByRole("combobox").selectOption("door");
     await expect(compare.locator("video")).toHaveCount(2);
     await expect(compare.getByText("7 秒 · 0 积分")).toBeVisible();
-    await compare.getByRole("checkbox", { name: "候选 3 · 历史 v1" }).check();
+    await compare.getByRole("checkbox", { name: "第 1 条（旧内容）" }).check();
     await expect(compare.locator("video")).toHaveCount(3);
-    const fourth = compare.getByRole("checkbox", { name: "候选 4 · 历史 v1" });
+    const fourth = compare.getByRole("checkbox", { name: "第 2 条（旧内容）" });
     await expect(fourth).toBeDisabled();
-    await compare.getByRole("checkbox", { name: "候选 2 · 当前 v2" }).uncheck();
+    await compare.getByRole("checkbox", { name: "第 4 条" }).uncheck();
     await fourth.check();
     await expect(compare.locator("video").last()).toHaveAttribute(
       "src",
@@ -146,18 +151,18 @@ for (const width of [375, 1366]) {
       await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(width);
     await compare
-      .getByRole("button", { name: "查看候选 4 · 历史 v1的审片记录" })
+      .getByRole("button", { name: "查看第 2 条（旧内容）的核对记录" })
       .click();
-    await expect(
-      page.getByRole("combobox", { name: "审看片段版本" })
-    ).toHaveValue("fourth");
-    await expect(
-      page.getByText("候选对应旧版分镜，请核对版本。")
-    ).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "看哪一条" })).toHaveValue(
+      "fourth"
+    );
+    await expect(page.getByText("这一条是按旧分镜拍的。")).toBeVisible();
+    await openMore(page, "新片段默认设置");
     await page.getByRole("checkbox", { name: "自动保存" }).uncheck();
     await page.getByRole("textbox", { name: "画板名称" }).fill("尚未保存");
+    await openMore(page, "逐项核对");
     await inspect.click();
-    await expect(preflight).toContainText("请先保存画板");
+    await expect(preflight).toContainText("先保存改动");
     expect(requests).toBe(2);
   });
 }

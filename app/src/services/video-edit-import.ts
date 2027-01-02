@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { prisma } from "@/lib/prisma";
+import { findClipFrame, isClipFrame } from "@/lib/clip-frame";
 import { runWithGenerationSlot } from "@/lib/generation-concurrency";
 import { videoEditClipSchema, type VideoEditClip } from "@/lib/video-edit";
 import {
@@ -207,7 +208,42 @@ export function createVideoEditDownloader(
   clips: VideoEditClip[],
   fallback: typeof downloadFile
 ): typeof downloadFile {
-  return async (url, filename, directory) => {
+  const download: typeof downloadFile = async (url, filename, directory) => {
+    if (isClipFrame(url)) {
+      const frame = findClipFrame(url, clips);
+      if (!frame) throw new WritingHttpError("取画面的片段已不在剪辑里", 409);
+      const video = await download(
+        frame.clip.videoUrl,
+        `frame-source-${filename}.mp4`,
+        directory
+      );
+      const image = path.join(directory, filename);
+      try {
+        await execute(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-ss",
+            (frame.atMs / 1_000).toFixed(3),
+            "-i",
+            video,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            "-f",
+            "mjpeg",
+            "-y",
+            image,
+          ],
+          { timeout: 30_000, maxBuffer: 64 * 1024 }
+        );
+      } finally {
+        await rm(video, { force: true });
+      }
+      return image;
+    }
     const media = clips.find((clip) => clip.videoUrl === url)?.importedMedia;
     if (!media) return fallback(url, filename, directory);
     const output = path.resolve(directory, filename);
@@ -222,4 +258,5 @@ export function createVideoEditDownloader(
     await copyFile(file, output);
     return output;
   };
+  return download;
 }

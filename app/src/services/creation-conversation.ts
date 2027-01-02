@@ -1,3 +1,4 @@
+import { editPageHref } from "@/lib/edit-page";
 import {
   noteModelCallContext,
   withModelCallContext,
@@ -33,7 +34,15 @@ import { proposeShots, scriptInstead } from "./storyboard/shot-edit";
 import { editorRange, scriptThread } from "./director/script-thread";
 import { sceneData } from "./screenplay/scene-edit";
 import type { SceneSelection, ScriptEditor } from "@/lib/screenplay/scene-edit";
-import { readStep, stepMessage, wantsEveryEpisode } from "@/lib/episode-steps";
+import {
+  episodeRange,
+  readFilmRange,
+  readStep,
+  stepMessage,
+  wantsEveryEpisode,
+} from "@/lib/episode-steps";
+import { readShootConsent } from "@/lib/clip-quote";
+import { shootAgreed } from "./director/tools/video-page";
 import { adjustBoardLength } from "./storyboard/board-length";
 import { watchWriting } from "./director/writing-continue";
 import {
@@ -160,7 +169,7 @@ import {
 } from "@/lib/jimeng-import-request";
 import { importFromConversation } from "./jimeng-canvas/agent";
 import { clipQuestionOf, savedStoryboard } from "./storyboard/saved-parts";
-import { boardHref, boardOf, scriptsOf } from "./director/goal-store";
+import { boardHref, boardOf, inGoal, scriptsOf } from "./director/goal-store";
 import { readFullScript, readProductionBatches } from "./creation-batches";
 import { Prisma, type GenerationTask } from "@prisma/client";
 import {
@@ -185,6 +194,7 @@ import { checkTextSafety } from "@/lib/content-safety";
 import { createLogger } from "@/lib/logger";
 import { productionAdvice, specialists } from "@/lib/creation-production";
 import {
+  plainReply,
   directorText,
   DirectorTextError,
   textFailure,
@@ -732,10 +742,6 @@ function screenplayWorkspaceReceipt(
         label,
         href: `/screenplays/${encodeURIComponent(workspaceId)}?stage=${stage}`,
       })),
-      {
-        label: "打开全剧制作台",
-        href: `/screenplays/${encodeURIComponent(workspaceId)}/series`,
-      },
     ],
   };
 }
@@ -1122,7 +1128,7 @@ async function searchCreationTopics(
   const searchConfig = await getUserDramaSearchConfig(input.userId);
   if (!searchConfig)
     throw new Error(
-      "请在「AI 模型配置 → 搜索模型」中启用并测试搜索模型，再重新发送。"
+      "请在「模型配置 > 联网搜索」中启用并测试搜索模型，再重新发送。"
     );
   const result = await searchWebWithModel(
     searchConfig,
@@ -1426,7 +1432,7 @@ function proposalBrief(
 function safeDirectorReply(raw: string) {
   if (!raw.trim()) throw new DirectorTextError("empty");
   if (!checkTextSafety(raw).safe) throw new DirectorTextError("content");
-  return raw.trim();
+  return plainReply(raw);
 }
 
 async function answerWithoutActions(
@@ -1645,10 +1651,7 @@ async function inferDirectorDecision(
   let writingToolReceipt: DirectorToolReceipt | undefined;
   try {
     const config = await conversationConfig(input, run).catch((error) => {
-      if (
-        error instanceof Error &&
-        error.message === "所选大语言模型配置不可用"
-      )
+      if (error instanceof Error && error.message === "所选文字模型配置不可用")
         return null;
       throw error;
     });
@@ -2857,6 +2860,55 @@ async function runTurn(id: string) {
       receipt = await performEpisodeStep(input, run, step);
       break turn;
     }
+    // “各集进度”里连着做几集的按钮。
+    const range =
+      run && !turnGoal && !shortcut && !input.choiceReply
+        ? readFilmRange(input.message)
+        : undefined;
+    if (range && run) {
+      turnGoal = {
+        mode: "discuss",
+        scope: "other",
+        doneWhen: "执行作者点的下一步",
+      };
+      screenplayIntent = "production_status";
+      const saved = await startGoal(
+        input.userId,
+        run,
+        { thread: input.thread, sessionId: input.sessionId },
+        { through: "film", range }
+      );
+      receipt = {
+        text: saved
+          ? goalPromise(run.status === "ready", saved, run.brief.episodeCount)
+          : "这部作品还不能自动接着做，没有提交，也没有扣费。",
+      };
+      break turn;
+    }
+    // 报价下面的同意按钮，原话里写明段数和积分，不经过模型。
+    const shoot =
+      run?.writingWorkspaceId && !turnGoal && !shortcut && !input.choiceReply
+        ? readShootConsent(input.message)
+        : undefined;
+    if (shoot && run?.writingWorkspaceId) {
+      turnGoal = {
+        mode: "execute",
+        scope: "other",
+        doneWhen: "按作者同意的报价开拍",
+      };
+      screenplayIntent = "page_action";
+      await renewClaim("正在核对报价…");
+      receipt = await shootAgreed(
+        {
+          userId: input.userId,
+          workspaceId: run.writingWorkspaceId,
+          message: input.message,
+        },
+        shoot,
+        input.requestId
+      );
+      break turn;
+    }
     // 导入即梦只搬运已有成果，不花积分，由固定规则识别，和画板按钮共用一套流程。
     const plainText =
       !turnGoal && !shortcut && !input.choiceReply && !input.clipSelection;
@@ -3124,22 +3176,27 @@ async function runTurn(id: string) {
       );
       // 剧本已经写完时不再进入写作分支，直接从分镜接着做。
       const reviewed = writingFullyReviewed(draft) && !draft.activeJob;
-      // 只做一集时，这一集能用就够了，不等其他集和终审。
+      // 只做其中几集时，这几集能用就够了，不等其他集和终审。
+      const progress = await episodeProgress(input.userId, draft);
+      const usable = (n: number) =>
+        progress.some((e) => e.episode === n && e.stage !== "script");
       const episode =
         onlyEpisode(input.message, turnGoal.episode) ??
         (wantsEveryEpisode(input.message)
           ? undefined
-          : currentEpisode(
-              await episodeProgress(input.userId, draft),
-              turnGoal.through
-            ));
+          : currentEpisode(progress, turnGoal.through));
       const script = scriptsOf(draft).find((s) => s.episode === episode);
+      const range = episodeRange(input.message);
+      const ranged =
+        !!range &&
+        draft.units
+          .filter((u) => inGoal({ range }, u.order))
+          .every((u) => usable(u.order));
       if (
         reviewed ||
         scriptsAccepted(draft) ||
         (turnGoal.scope !== "writing" &&
-          script &&
-          scriptUsable(draft, script.revisionId))
+          (ranged || (script && usable(script.episode))))
       ) {
         turnGoal = { ...turnGoal, scope: "other" };
         screenplayIntent = "storyboard";
@@ -3421,6 +3478,7 @@ async function runTurn(id: string) {
                 userId: input.userId,
                 workspaceId: writingId,
                 message: input.message,
+                page: input.editor,
               },
               decision.action,
               turnGoal.mode === "execute"
@@ -5023,7 +5081,7 @@ async function runTurn(id: string) {
               ? "暂时无法读取搜索模型配置。"
               : available
                 ? "账号已启用搜索模型，且测试通过。"
-                : "当前仍可检索公开网页与新闻。如需使用搜索模型，请在「AI 模型配置 → 搜索模型」中启用并测试。") +
+                : "当前仍可检索公开网页与新闻。如需使用搜索模型，请在「模型配置 > 联网搜索」中启用并测试。") +
             "本轮尚未搜索。没有平台后台的真实完播率、播放量或评论数据。",
         };
       } else if (mode === "reuse") {
@@ -5100,7 +5158,7 @@ async function runTurn(id: string) {
               text:
                 series?.series?.status === "awaiting_confirmation"
                   ? "请在全剧制作计划里核对集数和积分上限，再点确认全剧制作。本轮没有提交。"
-                  : "没有与这条消息匹配的有效报价，未提交制作。请先查看当前计划，或重新核价。",
+                  : "没有与这条消息匹配的有效报价，未提交制作。请先查看当前计划，或重新报价。",
             };
     } else if (
       input.retryToken &&
@@ -5330,11 +5388,11 @@ async function runTurn(id: string) {
         (full?.finalVersion && full.workspaceId !== workspaceId && !source)
       ) {
         receipt = {
-          text: "共享资产来源已变化，请刷新画布后重新核价。本轮没有提交出图。",
+          text: "共享资产来源已变化，请刷新画布后重新报价。本轮没有提交出图。",
         };
       } else if (blocked) {
         receipt = {
-          text: `${blocked.label}的任务结果待核对，本轮没有提交出图。请先查看对应任务回执，再重新核价。`,
+          text: `${blocked.label}的任务结果待核对，本轮没有提交出图。请先查看对应任务回执，再重新报价。`,
         };
       } else {
         const target = source ?? run;
@@ -6040,6 +6098,7 @@ async function runTurn(id: string) {
         {
           through: turnGoal.through,
           // 没有说要连着做时，一集一集做（文档 F0.4 第 7 条）。
+          range: episodeRange(input.message),
           only:
             onlyEpisode(input.message, turnGoal.episode) ??
             (wantsEveryEpisode(input.message) ? undefined : "next"),
@@ -7666,8 +7725,35 @@ async function withEpisodeStep(
     () => undefined
   );
   if (!step) return notice;
-  const { next, start, work } = step;
-  notice = { ...notice, work };
+  const { start, work, episodes, making } = step;
+  let { next } = step;
+  notice = { ...notice, work, episodes, making };
+  // 作者自己带来整部正文时，不催着从故事需求重写（文档 F0.12）。
+  if (
+    notice.request?.action === "confirm_brief" &&
+    draft.units.length > 0 &&
+    scriptsOf(draft).length === draft.units.length
+  ) {
+    // 已经拆过分镜，就接着往下做。
+    if (next) next = { ...next, rest: false };
+    else
+      notice = {
+        ...notice,
+        ...(run.linked && {
+          optionsFirst: true,
+          title: "剧本写好了，先检查一遍",
+          text: "检查没有大问题，就接着拆分镜、出参考图、拍视频、合成片。",
+        }),
+        options: [
+          ...(notice.options ?? []),
+          {
+            label: run.linked ? "检查剧本" : "不改写，直接检查定稿",
+            hint: "在剧本页检查和定稿，不改写正文。",
+            href: `/screenplays/${encodeURIComponent(draft.id)}?stage=review&unit=${encodeURIComponent(draft.units[0].key)}`,
+          },
+        ],
+      };
+  }
   if (!next) {
     const { handoff } = notice;
     return handoff?.confirmed && handoff.adoptedCount === handoff.total && start
@@ -7703,6 +7789,8 @@ async function withEpisodeStep(
   return {
     ...production,
     work,
+    episodes,
+    making,
     stage: card.stage,
     saved: notice.saved,
     issues: notice.issues,
@@ -8533,11 +8621,11 @@ async function directProduction(
     run.result?.episodes.length === 0
   ) {
     return {
-      text: `已保存 ${run.completedEpisodes ?? 0} 集正文，尚未交接成片制作。请先核对并确认分集正文，再到全剧制作台核对计划。`,
+      text: `已保存 ${run.completedEpisodes ?? 0} 集正文，尚未交接成片制作。请先核对并确认分集正文，再说“把第 1 集做到成片”。`,
       suggestions: [
         {
-          label: "查看全剧制作台",
-          href: `/screenplays/${encodeURIComponent(run.writingWorkspaceId)}/series`,
+          label: "核对正文",
+          href: `/screenplays/${encodeURIComponent(run.writingWorkspaceId)}?stage=script`,
         },
       ],
     };
@@ -10294,7 +10382,7 @@ async function assetNodes(
             ? "已选主图"
             : mediaId
               ? "候选图待选择"
-              : "资产设定已保存"),
+              : "设定写好了，还没出图"),
       ...(detail && plan && { imageStatus: plan.status }),
       ...(mediaId && {
         image: "/api/asset-media/" + encodeURIComponent(mediaId) + "/content",
@@ -10645,7 +10733,7 @@ async function creationNodes(
         episode,
         title: `第 ${episode} 集视频`,
         detail: `${playback.clips.length} / ${saved._count.scenes} 个片段可播放`,
-        href: `/editor/${encodeURIComponent(target.projectId)}/video-edit`,
+        href: editPageHref(target.projectId),
         ...playback,
         dependsOn: [id],
       });

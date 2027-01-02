@@ -1,6 +1,9 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  episodeRange,
+  filmRangeMessage,
   oneSideMessage,
+  readFilmRange,
   readStep,
   stepMessage,
   wantsEveryEpisode,
@@ -100,4 +103,30 @@ it("同一步同一原因连停才算，中间的修订和作者暂停不打断"
     count(job("issues_left"), job(undefined, "e2"), job("issues_left"))
   ).toBe(1);
   expect(count(job("outcome_unknown"))).toBe(0);
+});
+
+describe("连着做几集", () => {
+  it.each([
+    ["把第 2 到 5 集连着做到成片", 2, 5],
+    ["第二集到第五集都拍出来", 2, 5],
+    ["做第2-4集", 2, 4],
+    ["第十集至第十二集做到分镜", 10, 12],
+    ["前三集一起做到成片", 1, 3],
+  ])("%s", (message, from, to) => {
+    expect(episodeRange(message)).toEqual({ from, to });
+  });
+  it.each([
+    "把第 3 集一路做到成片",
+    "全部集一起做",
+    "第 5 到 2 集",
+    "前一集改一下",
+    "从剧本做到第 3 集",
+  ])("不是范围：%s", (message) => {
+    expect(episodeRange(message)).toBeUndefined();
+  });
+  it("按钮原话完全一致才算", () => {
+    const range = { from: 2, to: 5 };
+    expect(readFilmRange(filmRangeMessage(range) + "。")).toEqual(range);
+    expect(readFilmRange("先别把第 2 到 5 集连着做到成片")).toBeUndefined();
+  });
 });

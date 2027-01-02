@@ -256,7 +256,7 @@ export async function createMuseVoiceSample(
   if (existing) return { assetId, media: mediaOf(existing), cost: 0 };
   const cost = await sampleCost();
   if (cost > input.expectedCost)
-    throw new WritingHttpError("积分价格已变化，请重新核价。", 409);
+    throw new WritingHttpError("积分价格已变化，请重新报价。", 409);
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { credits: true },

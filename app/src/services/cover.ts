@@ -18,7 +18,11 @@ import path from "path";
 import os from "os";
 
 import { safeDownload } from "@/lib/url-guard";
+import { findClipFrame } from "@/lib/clip-frame";
+import type { VideoEditClip } from "@/lib/video-edit";
+import { createVideoEditDownloader } from "@/services/video-edit-import";
 import {
+  createAssetMediaDownloader,
   readAssetPipelineImage,
   saveAssetDerivedResult,
   snapshotAssetDownstream,
@@ -45,6 +49,8 @@ export interface GenerateProjectCoverInput {
   sourceUrl: string;
   /** 封面文字解析入参（项目名 / 集数 / 用户自定义标题副题） */
   text: ResolveCoverTextInput;
+  /** 剪辑里的片段。底图是其中一帧时从视频里取。 */
+  clips?: VideoEditClip[];
 }
 
 /** 把 path-only URL（/uploads/...）补成绝对 URL（与 video-synthesis 一致） */
@@ -101,11 +107,12 @@ export async function generateProjectCover(
   input: GenerateProjectCoverInput
 ): Promise<string> {
   const resolved = resolveCoverText(input.text);
+  const frame = findClipFrame(input.sourceUrl, input.clips ?? []);
   const assetSnapshot = await snapshotAssetDownstream(
     input.userId,
     input.projectId,
     { sourceUrl: input.sourceUrl, text: resolved },
-    [input.sourceUrl]
+    [frame?.clip.videoUrl ?? input.sourceUrl]
   );
 
   const tmpDir = path.join(
@@ -123,12 +130,20 @@ export async function generateProjectCover(
     // 1. 下载底图（钉 IP 防 SSRF；URL 已过白名单）
     let buffer: Buffer;
     try {
-      const privateImage = await readAssetPipelineImage(
-        input.userId,
-        input.projectId,
-        input.sourceUrl,
-        assetSnapshot
-      );
+      if (frame)
+        await createVideoEditDownloader(
+          input.userId,
+          input.clips ?? [],
+          createAssetMediaDownloader(input.userId, assetSnapshot)
+        )(input.sourceUrl, "base", tmpDir);
+      const privateImage = frame
+        ? await readFile(basePath)
+        : await readAssetPipelineImage(
+            input.userId,
+            input.projectId,
+            input.sourceUrl,
+            assetSnapshot
+          );
       buffer =
         privateImage ??
         (await safeDownload(absolutizeUrl(input.sourceUrl))).buffer;

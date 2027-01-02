@@ -450,8 +450,11 @@ export default function EditorPage() {
       <div className="bg-background text-foreground flex min-h-screen items-center justify-center">
         <div className="text-center">
           <p className="mb-4 text-red-400">项目加载失败</p>
-          <Link href="/projects" className="text-primary hover:underline">
-            返回项目列表
+          <Link
+            href="/video-generation"
+            className="text-primary hover:underline"
+          >
+            回到视频页
           </Link>
         </div>
       </div>
@@ -527,6 +530,13 @@ export default function EditorPage() {
     // flex-1 区域均已带 overflow-y-auto）。此前 min-h-screen 让页面随内容撑高、
     // 整窗滚动，滚分镜列表会把左右栏信息一起滚走，内部滚动容器从未生效。
     <div className="bg-background text-foreground flex h-dvh flex-col">
+      <p className="bg-secondary text-muted-foreground px-4 py-1.5 text-xs">
+        这是按单个镜头做的老项目。新作品请在
+        <Link href="/creation-agent" className="text-primary mx-1 underline">
+          Agent 创作
+        </Link>
+        里做。
+      </p>
       <EditorHeader
         title={editor.editingTitle ? editor.title : project.title}
         editingTitle={editor.editingTitle}

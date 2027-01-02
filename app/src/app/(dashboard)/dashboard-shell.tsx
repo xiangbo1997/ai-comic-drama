@@ -70,8 +70,6 @@ export default function DashboardShell({
     pathname.startsWith(`${href}/`) ||
     (href === "/assets" &&
       /^\/(?:characters|asset-creation)(?:\/|$)/.test(pathname)) ||
-    (href === "/video-edit" &&
-      /^\/editor\/[^/]+\/video-edit$/.test(pathname)) ||
     (href === "/video-generation" && /^\/editor\/[^/]+$/.test(pathname));
 
   return (

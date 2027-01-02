@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { readWritingScriptFile } from "@/lib/screenplay/script-file";
+import { workNames } from "@/lib/same-name";
 import type { WritingSnapshot } from "@/lib/screenplay/types";
 import { WritingActionButton } from "./WritingActionButton";
 import {
@@ -100,6 +101,7 @@ export function WritingList() {
       setRemoveBusy(false);
     }
   }
+  const names = workNames(workspaces.data ?? []);
   const searchTerm = search.trim().toLocaleLowerCase();
   const matches = workspaces.data?.filter((workspace) =>
     workspace.title.toLocaleLowerCase().includes(searchTerm)
@@ -230,7 +232,7 @@ export function WritingList() {
                       id={`title-${workspace.id}`}
                       className="font-semibold break-words"
                     >
-                      {workspace.title}
+                      {names.get(workspace.id)}
                     </h2>
                     <ArrowRight
                       className="text-muted-foreground shrink-0"
@@ -264,6 +266,7 @@ export function WritingList() {
                       "short_drama" && (
                       <Link
                         href={`/screenplays/${workspace.id}/series`}
+                        prefetch={false}
                         aria-describedby={`title-${workspace.id}`}
                         className={`${WRITING_BUTTON} inline-flex min-h-11 flex-1 items-center justify-center`}
                       >
@@ -286,10 +289,13 @@ export function WritingList() {
                   <button
                     type="button"
                     className={`${WRITING_BUTTON} ml-auto inline-flex min-h-11 items-center gap-2`}
-                    aria-label={`删除《${workspace.title}》`}
+                    aria-label={`删除《${names.get(workspace.id)}》`}
                     onClick={() => {
                       setRemoveError("");
-                      setRemoving(workspace);
+                      setRemoving({
+                        id: workspace.id,
+                        title: names.get(workspace.id)!,
+                      });
                     }}
                   >
                     <Trash2 size={16} aria-hidden />

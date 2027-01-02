@@ -4,6 +4,7 @@ import {
   remainingClips,
   episodeTime,
   nextIssue,
+  takeNumbers,
   type TimelineGroup,
 } from "@/lib/episode-timeline";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -88,6 +89,22 @@ describe("整集片段时间线", () => {
     expect(t.playable.map((x) => x.result?.id)).toEqual(["other", "b2"]);
     expect(t.items[0].label).toBe("部分完成");
     expect(t.items[0].attention).toBe(true);
+  });
+  it("改过内容后旧片还在，编号从最早拍的算起，选用旧片就不用再拍", () => {
+    const groups = [group("a"), group("b"), group("a", "COMPLETED", 1)];
+    const t = buildEpisodeTimeline({ ...input, groups });
+    expect(t.items[0].older.map(({ id }) => id)).toEqual(["a1"]);
+    expect([...takeNumbers(groups)]).toEqual([
+      ["a1", 1],
+      ["b2", 1],
+      ["a2", 2],
+    ]);
+    const old = buildEpisodeTimeline({
+      ...input,
+      groups: [group("a", "COMPLETED", 1)],
+    });
+    expect(old.playable).toEqual([]);
+    expect(old.items[0].older.map(({ id }) => id)).toEqual(["a1"]);
   });
   it("同一片段等待前段、提交、排队、未知与生成中分开标注", () => {
     const t = buildEpisodeTimeline({

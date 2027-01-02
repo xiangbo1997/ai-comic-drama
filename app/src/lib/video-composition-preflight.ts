@@ -89,9 +89,9 @@ export function videoBoardInputBlockers(
     blockers.push(
       blocker(
         "PROMPT_MISSING",
-        `${card.title}：请先填写镜头提示词。`,
+        `${card.title}：还没写拍什么。`,
         shotId,
-        "编辑镜头提示词"
+        "写拍什么"
       )
     );
   }
@@ -102,8 +102,8 @@ export function videoBoardInputBlockers(
         `${card.title}：${message}`,
         shotId,
         message.includes("连戏待确认")
-          ? "补齐依据，或在生成时确认按当前提示词继续"
-          : "核对本镜与前镜的连戏依据并保存"
+          ? "补上前后关系，或确认就这样拍"
+          : "核对和前一段连不连得上"
       )
     );
   }
@@ -111,9 +111,9 @@ export function videoBoardInputBlockers(
     blockers.push(
       blocker(
         "REFERENCES_MISSING",
-        `${card.title}：请先选择已核对的参考图，或设置上一镜接续。`,
+        `${card.title}：请先放上人物或场景的图，或接着上一段的最后一帧拍。`,
         shotId,
-        "打开素材引用"
+        "去放图"
       )
     );
   }
@@ -123,7 +123,7 @@ export function videoBoardInputBlockers(
         "REFERENCE_INVALID",
         `${card.title}：${message}`,
         shotId,
-        "重新核对素材"
+        "换一张图"
       )
     );
   }
@@ -133,7 +133,7 @@ export function videoBoardInputBlockers(
         "MODEL_INPUT_INVALID",
         `${card.title}：${card.capabilityIssue}`,
         shotId,
-        "核对镜头设置和模型限制"
+        "改怎么拍"
       )
     );
   }
@@ -151,9 +151,9 @@ export function videoBoardInputBlockers(
     blockers.push(
       blocker(
         "ESTIMATE_UNAVAILABLE",
-        `${card.title}：暂时无法估算生成积分。`,
+        `${card.title}：暂时算不出要花多少积分。`,
         shotId,
-        "稍后重新预检"
+        "过一会儿再查"
       )
     );
   }
@@ -180,8 +180,8 @@ export function buildVideoCompositionPreflight(
     summary.estimatedCredits = null;
     blockers.push({
       code: "EMPTY_BOARD",
-      message: "当前画板还没有镜头卡。",
-      action: "新建镜头卡或导入分镜",
+      message: "这里还没有片段。",
+      action: "加一段，或从分镜带过来",
     });
   }
 
@@ -203,9 +203,9 @@ export function buildVideoCompositionPreflight(
         blockers.push(
           blocker(
             "STALE_RESULT",
-            `${card.title}：已有结果来自旧镜头版本，请重新核对后再使用。`,
+            `${card.title}：拍好的是改内容以前的，用之前请再看一遍。`,
             shotId,
-            "核对历史或按当前镜头重新生成"
+            "看一遍再用，或重拍"
           )
         );
       } else if (status === "COMPLETED") summary.completed += 1;
@@ -214,9 +214,9 @@ export function buildVideoCompositionPreflight(
         blockers.push(
           blocker(
             "UNKNOWN_TASK",
-            `${card.title}：原视频任务回执未知，请先查询原任务。`,
+            `${card.title}：上次拍的结果没收到，请先查一下，别重复拍。`,
             shotId,
-            "查询原任务"
+            "查上次的结果"
           )
         );
       } else if (
@@ -225,18 +225,18 @@ export function buildVideoCompositionPreflight(
         blockers.push(
           blocker(
             "GENERATION_IN_PROGRESS",
-            `${card.title}：视频任务仍在处理中，请等待原任务完成。`,
+            `${card.title}：正在拍，拍好会自动出现。`,
             shotId,
-            "查看任务状态"
+            "看进度"
           )
         );
       } else if (["FAILED", "MERGE_FAILED"].includes(status)) {
         blockers.push(
           blocker(
             "GENERATION_FAILED",
-            `${card.title}：最近一次视频任务失败，请保留输入后重试。`,
+            `${card.title}：上次没拍成，内容都还在，可以再试。`,
             shotId,
-            "重试当前镜头"
+            "再试一次"
           )
         );
       }

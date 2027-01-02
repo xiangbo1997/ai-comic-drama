@@ -32,13 +32,12 @@ tests                 单元、接口、组件和 PostgreSQL 集成测试
 
 | 页面 | 模块 |
 | --- | --- |
-| `/projects` | 项目列表与总览 |
 | `/creation-agent`、`/screenplays` | 创作智能体、剧本写作（另有文档） |
 | `/storyboards` | 时间分镜 |
 | `/asset-creation`、`/assets`、`/characters` | 素材制作、资产库、角色 |
 | `/video-generation` | 视频画板列表和单集画板 |
 | `/video-edit` | 剪辑时间线 |
-| `/editor/[id]` | 项目画板；`?workspace=shots` 是逐镜视频，`?legacy=1` 是旧编辑器 |
+| `/editor/[id]` | 旧编辑器，只用于镜头存在 `Scene` 里的项目，其余转到视频页或剪辑页。`/projects` 也已并入视频页，见 [03](03-projects.md) |
 | `/credits` | 积分、会员、订单 |
 | `/settings/ai-models`、`/settings/mcp` | 模型配置、外部工具密钥 |
 | `/admin` | 管理后台 |

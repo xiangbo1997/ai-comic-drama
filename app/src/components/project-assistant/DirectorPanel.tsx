@@ -1,4 +1,5 @@
 "use client";
+import { editPageHref } from "@/lib/edit-page";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import {
@@ -325,14 +326,7 @@ export function DirectorPanel({
                   </button>
                 )}
                 {data.projectId && (
-                  <a
-                    className={button}
-                    href={
-                      "/editor/" +
-                      encodeURIComponent(data.projectId) +
-                      "/video-edit"
-                    }
-                  >
+                  <a className={button} href={editPageHref(data.projectId)}>
                     核对剪辑与导出
                   </a>
                 )}

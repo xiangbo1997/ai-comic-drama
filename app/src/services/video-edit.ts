@@ -4,8 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gunzipSync, gzipSync } from "node:zlib";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { decrypt, encrypt } from "@/lib/encryption";
 import { prisma } from "@/lib/prisma";
 import {
   VIDEO_EDIT_TRIM_REQUIRED,
@@ -26,6 +28,51 @@ import {
   snapshotAssetDownstream,
 } from "@/services/assets/downstream";
 import { WritingHttpError } from "@/services/screenplay/errors";
+
+/** 撤销凭据：改之前的片段加密后交给页面，服务端不用另外存一份。 */
+const UNDO_LIMIT = 48 * 1024;
+const undoState = z.object({
+  projectId: z.string(),
+  /** 改完以后的样子。现在还是这样，才能退回去；连着撤销几步也对得上。 */
+  after: z.string(),
+  clips: videoEditClipsSchema,
+});
+const clipsHash = (clips: VideoEditClip[]) =>
+  createHash("sha256")
+    .update(JSON.stringify(videoEditClipsSchema.parse(clips)))
+    .digest("hex");
+function undoToken(
+  projectId: string,
+  after: VideoEditClip[],
+  clips: VideoEditClip[]
+) {
+  const { encrypted, iv } = encrypt(
+    gzipSync(
+      JSON.stringify({ projectId, after: clipsHash(after), clips })
+    ).toString("base64")
+  );
+  const token = `${iv}:${encrypted}`;
+  return token.length <= UNDO_LIMIT ? token : undefined;
+}
+function readUndo(projectId: string, token: string) {
+  const at = token.indexOf(":");
+  try {
+    const state = undoState.parse(
+      JSON.parse(
+        gunzipSync(
+          Buffer.from(
+            decrypt(token.slice(at + 1), token.slice(0, at)),
+            "base64"
+          )
+        ).toString()
+      )
+    );
+    if (state.projectId === projectId) return state;
+  } catch {
+    // 凭据不对时和过期一样处理。
+  }
+  throw new WritingHttpError("这一步已经不能撤销了。", 409);
+}
 
 const execute = promisify(execFile);
 const emptyTimeline: VideoEditTimelineData = { version: 0, clips: [] };
@@ -345,6 +392,8 @@ export async function updateVideoEditTimeline(
   action: VideoEditAction
 ) {
   let target: VideoEditClip | undefined;
+  const undo =
+    action.action === "undo" ? readUndo(projectId, action.token) : undefined;
   if (action.action === "adopt-segment") {
     const workspace = await readVideoEditWorkspace(userId, projectId);
     const source = await segmentEditSource(
@@ -535,7 +584,11 @@ export async function updateVideoEditTimeline(
       );
     }
 
-    if (action.action === "transitions") {
+    if (undo) {
+      if (undo.after !== clipsHash(state.clips))
+        throw new WritingHttpError("后来又改过，这一步不能撤销了。", 409);
+      clips.splice(0, clips.length, ...undo.clips);
+    } else if (action.action === "transitions") {
       if (action.transitions.length !== clips.length - 1)
         throw new WritingHttpError("请重新读取时间线后设置转场", 409);
       for (const [index, transition] of action.transitions.entries()) {
@@ -600,6 +653,12 @@ export async function updateVideoEditTimeline(
         clips.splice(currentIndex, 1);
         clips.splice(destination, 0, current);
       }
+      if (action.action === "place") {
+        const destination = Math.min(action.position, clips.length) - 1;
+        if (destination === currentIndex) return state;
+        clips.splice(currentIndex, 1);
+        clips.splice(destination, 0, current);
+      }
       if (action.action === "edit") {
         if (
           action.startMs >= action.endMs ||
@@ -635,6 +694,7 @@ export async function updateVideoEditTimeline(
       create: { projectId, version, clips },
       update: { version, clips },
     });
-    return { version, clips };
+    const token = undoToken(projectId, clips, state.clips);
+    return { version, clips, ...(token && { undo: token }) };
   });
 }

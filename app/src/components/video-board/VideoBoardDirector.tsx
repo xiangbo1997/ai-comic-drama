@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   inspectVideoBoardContinuity,
   type ContinuityReview,
@@ -9,6 +9,7 @@ import { VideoBoardContinuity } from "./VideoBoardContinuity";
 import { ChevronLeft, ChevronRight, Users, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VideoBoardCard } from "@/lib/video-board";
+import { imageLabel } from "@/lib/video-clip-assets";
 import {
   VIDEO_BOARD_MAX_SHOTS,
   axisLabels,
@@ -67,15 +68,19 @@ export function VideoBoardDirector({
   card,
   previousCard,
   checks,
+  desk,
   onChange,
 }: {
   card: VideoBoardCard;
   previousCard?: VideoBoardCard;
   checks: ContinuityReview[];
+  /** 从“站位导演台”“拍摄导演台”按钮打开。 */
+  desk?: { name: "blocking" | "camera"; at: number };
   onChange: (direction?: VideoBoardDirection) => void;
 }) {
   const [selected, setSelected] = useState(0);
   const panel = useRef<HTMLDetailsElement>(null);
+  const pro = useRef<HTMLDetailsElement>(null);
   const blockingField = useRef<HTMLTextAreaElement>(null);
   const cameraField = useRef<HTMLInputElement>(null);
   const source = videoBoardShotSections(card.prompt);
@@ -91,6 +96,11 @@ export function VideoBoardDirector({
   const continuity = inspectVideoBoardContinuity(
     previousCard ? [previousCard, card] : [card]
   ).filter((note) => note.cardId === card.id && note.shotIndex === index);
+  const conflict = review?.status === "FAIL" || continuity.length > 0;
+  // 前后对不上时直接展开，作者才找得到为什么不能拍。改好了也不收起，免得正填着就没了。
+  useEffect(() => {
+    if (conflict && pro.current) pro.current.open = true;
+  }, [conflict, index]);
   const total = directedSeconds(shots);
   const issue = videoBoardDirectionIssue(
     card.direction,
@@ -108,6 +118,17 @@ export function VideoBoardDirector({
     field.focus({ preventScroll: true });
     field.scrollIntoView({ block: "center" });
   }
+
+  const jump = useRef(jumpTo);
+  useEffect(() => {
+    jump.current = jumpTo;
+  });
+  useEffect(() => {
+    if (desk)
+      jump.current(
+        desk.name === "blocking" ? blockingField.current : cameraField.current
+      );
+  }, [desk]);
 
   function padded(length: number) {
     return Array.from({ length }, (_, i) => shots[i] ?? {});
@@ -164,11 +185,11 @@ export function VideoBoardDirector({
         className="border-border min-w-0 rounded-lg border p-2.5"
       >
         <summary className="mr-32 min-h-9 cursor-pointer text-sm font-medium">
-          导演设置 · 站位与镜头
+          站位和镜头
           <span className="text-muted-foreground block pl-3 text-xs font-normal">
             {shots.length
-              ? `镜头 ${index + 1}/${count} · 已分配 ${total}/${card.duration} 秒`
-              : `${count} 镜 · 可逐镜设置`}
+              ? `镜头 ${index + 1}/${count} · 已排 ${total}/${card.duration} 秒`
+              : `${count} 个镜头，可以一个个调`}
           </span>
         </summary>
         <div className="mt-3 min-w-0 space-y-3 text-sm">
@@ -221,7 +242,7 @@ export function VideoBoardDirector({
               disabled={!shots[index]}
               onClick={remove}
             >
-              移除本镜设置
+              去掉这个镜头的设置
             </Button>
           </div>
           {source[index] && (
@@ -230,112 +251,42 @@ export function VideoBoardDirector({
             </p>
           )}
           <p className="text-muted-foreground text-xs leading-5">
-            按正文顺序补充摄影要求，随卡片保存并提交。时长留空由模型安排，正文已有时间时请保持一致。
+            不写就由模型自己安排。写了会一起发给模型。
           </p>
           {issue && (
             <p role="alert" className="text-destructive text-sm">
               {issue}
             </p>
           )}
+          {notes("blocking", "例如阿宁站在画面左侧靠门，面向右，视线落在桌面")}
           <div className="grid min-w-0 grid-cols-2 gap-2">
-            <label className="min-w-0 text-xs">
-              镜头时长（秒）
-              <input
-                type="number"
-                min={0.001}
-                step={0.001}
-                max={60}
-                aria-label="镜头时长（秒）"
-                value={shot.seconds ?? ""}
-                placeholder="自动"
-                className={inputClass}
-                onChange={(event) =>
-                  patch({
-                    seconds: event.target.value
-                      ? Number(event.target.value)
-                      : undefined,
-                  })
-                }
-              />
-            </label>
-            <label className="min-w-0 text-xs">
-              轴线侧
-              <select
-                aria-label="轴线侧"
-                value={shot.axis ?? ""}
-                className={inputClass}
-                onChange={(event) =>
-                  patch({
-                    axis: (event.target.value ||
-                      undefined) as VideoBoardShot["axis"],
-                  })
-                }
-              >
-                <option value="">跟随正文</option>
-                {Object.entries(axisLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {(["size", "movement"] as const).map((name) => {
+              const listId = `board-${card.id}-${name}`;
+              return (
+                <label className="min-w-0 text-xs" key={name}>
+                  {directionFields[name]}
+                  <input
+                    ref={name === "size" ? cameraField : undefined}
+                    className={inputClass}
+                    aria-label={directionFields[name]}
+                    value={shot[name] ?? ""}
+                    maxLength={200}
+                    list={listId}
+                    placeholder="选择或输入"
+                    onChange={(event) => patch({ [name]: event.target.value })}
+                  />
+                  <datalist id={listId}>
+                    {cameraOptions[name].map((value) => (
+                      <option key={value} value={value} />
+                    ))}
+                  </datalist>
+                </label>
+              );
+            })}
           </div>
-          {origin && (
-            <p className="text-muted-foreground text-xs leading-5 break-all">
-              原分镜 · 第 {origin.episodeId} 集 · {origin.shotId} ·{" "}
-              {origin.startMs / 1000}–{origin.endMs / 1000} 秒
-            </p>
-          )}
-          {review && (origin || shot.continuityPlan) && (
-            <section
-              aria-label="导演预期连戏检查"
-              className="space-y-1 rounded-md border p-2 text-xs leading-5 break-words"
-            >
-              <p className="font-medium">
-                {review.status} ·{" "}
-                {review.status === "FAIL"
-                  ? "连戏冲突"
-                  : review.status === "PENDING"
-                    ? "待确认"
-                    : "计划连戏通过"}{" "}
-                · 尚未核验成片
-              </p>
-              {review.issues.map((item, n) => (
-                <p key={n}>
-                  {item.previousShotId && item.previousShotId !== review.shotId
-                    ? item.previousShotId + " → "
-                    : ""}
-                  {review.shotId} · {item.message}
-                </p>
-              ))}
-              {review.status !== "PASS" && (
-                <p>
-                  请补齐入镜和镜末状态。原稿身份、声源或来源有误时，请核对分镜后导入新版本。
-                </p>
-              )}
-            </section>
-          )}
-          {continuity.length > 0 && (
-            <div
-              role="status"
-              className="space-y-1 rounded-md border border-amber-500/50 p-2 text-xs leading-5 break-words"
-            >
-              <p className="font-medium">
-                本镜有 {continuity.length} 项连戏待核对
-              </p>
-              {continuity.map((item, i) => (
-                <p key={i}>{item.message}</p>
-              ))}
-            </div>
-          )}
-          <VideoBoardContinuity
-            key={card.id + ":" + index}
-            shot={shot}
-            patch={patch}
-          />
-          {notes("intent", "例如先交代两人距离，再让观众看到藏起的钥匙")}
+          {notes("performance", "例如停半拍，攥紧手心，再抬眼回答")}
           <fieldset className="min-w-0 space-y-1">
-            <legend className="text-xs">本镜参考图 · 复用已关联图片</legend>
+            <legend className="text-xs">这个镜头照哪几张图拍</legend>
             {pictures.length ? (
               <div className="flex flex-wrap gap-2">
                 {pictures.map((ref) => (
@@ -354,16 +305,13 @@ export function VideoBoardDirector({
                         })
                       }
                     />
-                    <span className="min-w-0 break-all">
-                      {ref.alias}
-                      {ref.purpose ? ` · ${ref.purpose}` : ""}
-                    </span>
+                    <span className="min-w-0 break-all">{imageLabel(ref)}</span>
                   </label>
                 ))}
               </div>
             ) : (
               <p className="text-muted-foreground text-xs">
-                先给本卡关联角色、场景或道具图片，再指定本镜参考。
+                先在“这一段用到的”里放图，再来选。
               </p>
             )}
             {available.length !== ids.length && (
@@ -372,43 +320,138 @@ export function VideoBoardDirector({
                 variant="outline"
                 onClick={() => patch({ referenceIds: available })}
               >
-                清除失效关联（{ids.length - available.length}）
+                去掉已经没有的图（{ids.length - available.length}）
               </Button>
             )}
           </fieldset>
-          {notes("blocking", "例如阿宁站在画面左侧靠门，面向右，视线落在桌面")}
-          {notes("props", "例如钥匙藏在右手掌心，镜末放到桌角")}
-          <div className="grid min-w-0 grid-cols-2 gap-2">
-            {(Object.keys(cameraOptions) as (keyof typeof cameraOptions)[]).map(
-              (name) => {
-                const listId = `board-${card.id}-${name}`;
-                return (
-                  <label className="min-w-0 text-xs" key={name}>
-                    {directionFields[name]}
-                    <input
-                      ref={name === "size" ? cameraField : undefined}
-                      className={inputClass}
-                      aria-label={directionFields[name]}
-                      value={shot[name] ?? ""}
-                      maxLength={200}
-                      list={listId}
-                      placeholder="选择或输入"
-                      onChange={(event) =>
-                        patch({ [name]: event.target.value })
-                      }
-                    />
-                    <datalist id={listId}>
-                      {cameraOptions[name].map((value) => (
-                        <option key={value} value={value} />
-                      ))}
-                    </datalist>
-                  </label>
-                );
-              }
-            )}
-          </div>
-          {notes("performance", "例如停半拍，攥紧手心，再抬眼回答")}
-          {notes("cut", "例如钥匙碰到桌面时切至对方反应，保持视线方向")}
+          <details
+            className="border-border space-y-3 rounded-md border p-2.5"
+            ref={pro}
+          >
+            <summary className="cursor-pointer text-sm">
+              专业设置
+              <span className="text-muted-foreground ml-2 text-xs">
+                都可以不填
+              </span>
+            </summary>
+            <div className="mt-3 space-y-3">
+              <div className="grid min-w-0 grid-cols-2 gap-2">
+                <label className="min-w-0 text-xs">
+                  镜头时长（秒）
+                  <input
+                    type="number"
+                    min={0.001}
+                    step={0.001}
+                    max={60}
+                    aria-label="镜头时长（秒）"
+                    value={shot.seconds ?? ""}
+                    placeholder="自动"
+                    className={inputClass}
+                    onChange={(event) =>
+                      patch({
+                        seconds: event.target.value
+                          ? Number(event.target.value)
+                          : undefined,
+                      })
+                    }
+                  />
+                </label>
+                <label className="min-w-0 text-xs">
+                  镜头在哪一侧
+                  <select
+                    aria-label="镜头在哪一侧"
+                    value={shot.axis ?? ""}
+                    className={inputClass}
+                    onChange={(event) =>
+                      patch({
+                        axis: (event.target.value ||
+                          undefined) as VideoBoardShot["axis"],
+                      })
+                    }
+                  >
+                    <option value="">不指定</option>
+                    {Object.entries(axisLabels).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="grid min-w-0 grid-cols-2 gap-2">
+                {(
+                  ["position", "lens", "composition", "focus", "light"] as const
+                ).map((name) => {
+                  const listId = `board-${card.id}-${name}`;
+                  return (
+                    <label className="min-w-0 text-xs" key={name}>
+                      {directionFields[name]}
+                      <input
+                        className={inputClass}
+                        aria-label={directionFields[name]}
+                        value={shot[name] ?? ""}
+                        maxLength={200}
+                        list={listId}
+                        placeholder="选择或输入"
+                        onChange={(event) =>
+                          patch({ [name]: event.target.value })
+                        }
+                      />
+                      <datalist id={listId}>
+                        {cameraOptions[name].map((value) => (
+                          <option key={value} value={value} />
+                        ))}
+                      </datalist>
+                    </label>
+                  );
+                })}
+              </div>
+              {notes("intent", "例如先交代两人距离，再让观众看到藏起的钥匙")}
+              {notes("props", "例如钥匙藏在右手掌心，镜末放到桌角")}
+              {notes("cut", "例如钥匙碰到桌面时切至对方反应，保持视线方向")}
+              {review && (origin || shot.continuityPlan) && (
+                <section
+                  aria-label="前后连不连得上"
+                  className="space-y-1 rounded-md border p-2 text-xs leading-5 break-words"
+                >
+                  <p className="font-medium">
+                    {review.status === "FAIL"
+                      ? "前后对不上"
+                      : review.status === "PENDING"
+                        ? "还没核对"
+                        : "前后对得上"}{" "}
+                    （只看写的，没看成片）
+                  </p>
+                  {review.issues.map((item, n) => (
+                    <p key={n}>{item.message}</p>
+                  ))}
+                  {review.status !== "PASS" && (
+                    <p>
+                      请补上这一镜开头和结尾人在哪、手里拿什么。人物写错了就去分镜改。
+                    </p>
+                  )}
+                </section>
+              )}
+              {continuity.length > 0 && (
+                <div
+                  role="status"
+                  className="space-y-1 rounded-md border border-amber-500/50 p-2 text-xs leading-5 break-words"
+                >
+                  <p className="font-medium">
+                    这个镜头有 {continuity.length} 处要看看前后连不连得上
+                  </p>
+                  {continuity.map((item, i) => (
+                    <p key={i}>{item.message}</p>
+                  ))}
+                </div>
+              )}
+              <VideoBoardContinuity
+                key={card.id + ":" + index}
+                shot={shot}
+                patch={patch}
+              />
+            </div>
+          </details>
         </div>
       </details>
       <div className="absolute top-2 right-2 flex gap-1">

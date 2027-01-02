@@ -1,5 +1,6 @@
 "use client";
 
+import { workNames } from "@/lib/same-name";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -26,6 +27,8 @@ import type {
 } from "@/services/assets/episode-make";
 import { ASSET_INPUT, assetRequest } from "./asset-api";
 import { AssetCard } from "./AssetCard";
+import { DefaultModel } from "@/components/ai-models/DefaultModel";
+import { EpisodeListPanel } from "./EpisodeListPanel";
 import { NewAssetForm } from "./NewAssetForm";
 
 const LIST = "/api/assets/episode-list";
@@ -45,9 +48,12 @@ const remembered = () => {
 export function EpisodeAssets({
   work,
   episode,
+  list = false,
 }: {
   work?: string;
   episode?: number;
+  /** 打开“清单和原文出处”。 */
+  list?: boolean;
 }) {
   const router = useRouter();
   const targets = useQuery({
@@ -91,6 +97,9 @@ export function EpisodeAssets({
       </Empty>
     );
   const works = [...new Map(all.map((t) => [t.workspaceId, t])).values()];
+  const names = workNames(
+    works.map((t) => ({ id: t.workspaceId, title: t.title }))
+  );
   const episodes = all.filter(
     (t) => t.workspaceId === (target?.workspaceId ?? work)
   );
@@ -109,7 +118,7 @@ export function EpisodeAssets({
           {!target && <option value="">选一部作品</option>}
           {works.map((t) => (
             <option key={t.workspaceId} value={t.workspaceId}>
-              {t.title}
+              {names.get(t.workspaceId)}
             </option>
           ))}
         </select>
@@ -137,6 +146,7 @@ export function EpisodeAssets({
       key={`${target.workspaceId}:${target.episode}`}
       target={target}
       picker={picker}
+      sources={list}
     />
   ) : (
     <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
@@ -164,7 +174,15 @@ function Empty({ text, children }: { text: string; children?: ReactNode }) {
   );
 }
 
-function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
+function Episode({
+  target,
+  picker,
+  sources,
+}: {
+  target: Target;
+  picker: ReactNode;
+  sources: boolean;
+}) {
   const { workspaceId, episode } = target;
   const router = useRouter();
   const client = useQueryClient();
@@ -352,10 +370,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
           <strong>合计 {quote.total} 积分</strong>。你有 {quote.credits} 积分。
           {quote.items.some(({ redraw }) => redraw) && "旧图会留着。"}
           <span className="text-muted-foreground block text-xs">
-            用 {quote.model} 出图，
-            <Link className="underline" href="/settings/ai-models#image">
-              换模型
-            </Link>
+            用 {quote.model} 出图
           </span>
         </>
       ),
@@ -463,7 +478,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
     <>
       <section
         aria-label="下一步"
-        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:group-has-[article_form]/assets:hidden lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
+        className="border-border bg-card fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] max-lg:mb-0 max-lg:group-has-[article_form]/assets:hidden lg:static lg:rounded-xl lg:border lg:py-4 lg:shadow-none"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <p role="status" className="min-w-0 flex-1 text-sm leading-6">
@@ -517,9 +532,29 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
         {picker}
         <div className="min-w-0 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold break-words">
-              {target.title} · 第 {episode} 集
-            </h2>
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-lg font-semibold break-words">
+                {target.title} · 第 {episode} 集
+              </h2>
+              {view.data && (
+                <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                  <span>
+                    画风是{view.data.style}，
+                    <Link
+                      className="underline underline-offset-4"
+                      href={`/screenplays/${encodeURIComponent(workspaceId)}?stage=requirements&advanced=1&set=look`}
+                    >
+                      去剧本改
+                    </Link>
+                  </span>
+                  <DefaultModel
+                    category="IMAGE"
+                    disabled={busy}
+                    onChanged={() => setAsked(undefined)}
+                  />
+                </div>
+              )}
+            </div>
             {list && (
               <button
                 type="button"
@@ -530,6 +565,19 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
               </button>
             )}
           </div>
+          {sources && (
+            <div className="space-y-2">
+              <div className="text-right">
+                <Link
+                  className={`${button} inline-flex min-h-10 items-center`}
+                  href={assetsHref({ work: workspaceId, episode })}
+                >
+                  收起清单
+                </Link>
+              </div>
+              <EpisodeListPanel workspaceId={workspaceId} episode={episode} />
+            </div>
+          )}
           {!!list?.changes.length && list.status === "ready" && (
             <details className="text-muted-foreground text-sm">
               <summary className="cursor-pointer">
@@ -635,7 +683,7 @@ function Episode({ target, picker }: { target: Target; picker: ReactNode }) {
           )}
         </div>
         <div
-          className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:hidden" : ""}`}
+          className={`min-w-0 lg:col-start-2 xl:col-start-3 xl:row-start-1 ${collapsed ? "xl:contents" : ""}`}
         >
           <ScreenplayDirectorPanel
             assets

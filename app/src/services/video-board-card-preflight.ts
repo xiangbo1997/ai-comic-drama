@@ -2,6 +2,7 @@ import { quoteStartFrame } from "./director-first-frame";
 import { prepareDirectorCard } from "@/lib/director-preparation";
 import {
   compileMuseTaskPrompt,
+  museUnitPromptLimit,
   museShotLines,
   planMuseGeneration,
 } from "@/lib/muse-task-planner";
@@ -110,7 +111,11 @@ export function createVideoBoardCardPreflight(
         card.generationPlan = planMuseGeneration(card);
         if (card.generationPlan?.tasks.length !== 1)
           throw Error("需要重新核对分段。");
-        card.prompt = compileMuseTaskPrompt(card, card.generationPlan.tasks[0]);
+        if (!card.promptEdited)
+          card.prompt = compileMuseTaskPrompt(
+            card,
+            card.generationPlan.tasks[0]
+          );
       }
       compiled = compileVideoBoardCardPrompt(card, config.protocol);
       input.references =
@@ -184,7 +189,7 @@ export function createVideoBoardCardPreflight(
         }
       } catch {
         input.inputIssues.push(
-          "剧本或定妆图版本未能核实，请在对话中重新核价。"
+          "剧本或定妆图版本未能核实，请在对话中重新报价。"
         );
       }
     }
@@ -240,9 +245,9 @@ export function createVideoBoardCardPreflight(
       if (
         seconds > 10 ||
         seconds < 4 ||
-        compiled.submissionPrompt.length > 400
+        compiled.submissionPrompt.length > museUnitPromptLimit(card)
       ) {
-        input.capabilityIssue = "拍摄单元需要 4–10 秒和不超过 400 字的执行稿。";
+        input.capabilityIssue = `这一段要在 4 到 10 秒之间，文字不超过 ${museUnitPromptLimit(card)} 字。`;
         return { input, prepared: null };
       }
       if (!card.startImageReferenceId && !card.predecessorCardId) {
@@ -296,12 +301,8 @@ export function requireVideoBoardCardPreflight(
   result: Awaited<ReturnType<ReturnType<typeof createVideoBoardCardPreflight>>>
 ) {
   const [issue] = videoBoardInputBlockers(result.input);
-  if (issue)
-    throw new WritingHttpError(
-      `生成前预检未通过，${issue.message} 请${issue.action}后再试。`,
-      409
-    );
+  if (issue) throw new WritingHttpError(`还不能拍。${issue.message}`, 409);
   if (!result.prepared)
-    throw new WritingHttpError("生成前预检未完成，请重新核对镜头和模型。", 409);
+    throw new WritingHttpError("开拍前的检查没做完，请刷新页面再试一次。", 409);
   return result.prepared;
 }

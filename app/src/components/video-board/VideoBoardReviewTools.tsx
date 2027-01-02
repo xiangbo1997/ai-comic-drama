@@ -25,7 +25,7 @@ async function readPreflight(
     typeof result.status !== "string" ||
     !Array.isArray(result.blockers)
   )
-    throw new Error(data?.error || "预检状态暂时无法读取。");
+    throw new Error(data?.error || "暂时读不到检查结果。");
   return result;
 }
 
@@ -89,10 +89,10 @@ export function VideoBoardReviewTools({
         >
           <ListChecks aria-hidden="true" />
           {loading && !refreshing
-            ? "正在读取预检…"
+            ? "正在检查…"
             : checking
-              ? "收起制作预检"
-              : "制作预检"}
+              ? "收起拍前检查"
+              : "拍前检查"}
         </Button>
         <Button
           type="button"
@@ -101,7 +101,7 @@ export function VideoBoardReviewTools({
           onClick={() => setPanel(comparing ? undefined : "compare")}
         >
           <Columns2 aria-hidden="true" />
-          {comparing ? "收起候选比较" : "比较视频候选"}
+          {comparing ? "收起对比" : "几条放一起对比"}
         </Button>
         {checking && !disabledReason && (
           <Button
@@ -124,22 +124,22 @@ export function VideoBoardReviewTools({
               aria-hidden="true"
               className={refreshing ? "animate-spin" : ""}
             />
-            {refreshing ? "正在重新读取预检…" : "重新读取预检"}
+            {refreshing ? "正在重新检查…" : "重新检查"}
           </Button>
         )}
       </div>
       {checking && (
         <section
-          aria-label="制作预检"
+          aria-label="拍前检查"
           className="space-y-3 border-t p-3 sm:p-4"
         >
           {disabledReason ? (
             <p role="status">{disabledReason}</p>
           ) : loading ? (
-            <p role="status">正在核对镜头、素材和任务状态…</p>
+            <p role="status">正在检查每一段…</p>
           ) : query.isError ? (
             <p role="status" className="text-destructive">
-              {query.error.message} 请重新读取预检，仍可继续编辑画板。
+              {query.error.message} 请重新检查，不影响继续改。
             </p>
           ) : (
             result &&
@@ -161,7 +161,7 @@ export function VideoBoardReviewTools({
       {comparing &&
         (taskError ? (
           <p role="status" className="px-4 pb-3">
-            生成记录暂时无法读取，请先在画板顶部重新读取任务。
+            暂时读不到拍摄记录，请先点页面上方的“重新读取”。
           </p>
         ) : (
           <VideoCandidateStatusSummary

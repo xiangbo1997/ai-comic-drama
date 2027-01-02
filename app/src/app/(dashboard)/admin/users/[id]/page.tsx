@@ -45,7 +45,7 @@ type TabKey = "transactions" | "orders" | "audit";
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "transactions", label: "积分流水" },
   { key: "orders", label: "订单" },
-  { key: "audit", label: "审计记录" },
+  { key: "audit", label: "操作记录" },
 ];
 
 export default function AdminUserDetailPage() {
@@ -164,7 +164,7 @@ export default function AdminUserDetailPage() {
                 title={canCredits ? undefined : permit("credits").reason}
                 onClick={() => setCreditsOpen(true)}
               >
-                充值 / 扣减
+                增减积分
               </Button>
               {canUpdate && (
                 <Button

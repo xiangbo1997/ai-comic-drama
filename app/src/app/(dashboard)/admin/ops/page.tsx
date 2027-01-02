@@ -20,6 +20,7 @@ import { Loader2, RefreshCw, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { adminFetch } from "@/lib/admin-client";
+import { taskTypeLabel } from "../labels";
 import { formatBytes, formatUptime } from "@/lib/admin-dashboard";
 
 import { AdminPageHeader } from "../components/AdminPageHeader";
@@ -95,7 +96,7 @@ const backupColumns: DataTableColumn<BackupFile>[] = [
     key: "mtime",
     header: "生成时间",
     className: "text-xs whitespace-nowrap",
-    render: (b) => new Date(b.mtime).toLocaleString(),
+    render: (b) => new Date(b.mtime).toLocaleString("zh-CN"),
   },
 ];
 
@@ -145,14 +146,14 @@ export default function AdminOpsPage() {
       void queryClient.invalidateQueries({ queryKey: ["admin-ops-status"] });
     },
     onError: (err) => {
-      setRowError(err instanceof Error ? err.message : "标记失败失败");
+      setRowError(err instanceof Error ? err.message : "没能结束这个任务");
     },
   });
 
   const taskColumns: DataTableColumn<ZombieTask>[] = [
     {
       key: "id",
-      header: "任务 ID",
+      header: "编号",
       className: "font-mono text-xs",
       render: (t) => t.id.slice(0, 10),
     },
@@ -160,7 +161,7 @@ export default function AdminOpsPage() {
       key: "type",
       header: "类型",
       className: "whitespace-nowrap",
-      render: (t) => t.type,
+      render: (t) => taskTypeLabel(t.type),
     },
     {
       key: "scene",
@@ -170,7 +171,7 @@ export default function AdminOpsPage() {
     },
     {
       key: "stale",
-      header: "停滞",
+      header: "停了多久",
       className: "text-destructive whitespace-nowrap tabular-nums",
       render: (t) => staleFor(t.updatedAt),
     },
@@ -189,7 +190,7 @@ export default function AdminOpsPage() {
             failTaskMutation.variables === t.id && (
               <Loader2 className="animate-spin" />
             )}
-          标记失败
+          结束它
         </Button>
       ),
     },
@@ -198,7 +199,7 @@ export default function AdminOpsPage() {
   const workflowColumns: DataTableColumn<ZombieWorkflow>[] = [
     {
       key: "id",
-      header: "Workflow ID",
+      header: "编号",
       className: "font-mono text-xs",
       render: (w) => w.id.slice(0, 10),
     },
@@ -216,7 +217,7 @@ export default function AdminOpsPage() {
     },
     {
       key: "stale",
-      header: "停滞",
+      header: "停了多久",
       className: "text-destructive whitespace-nowrap tabular-nums",
       render: (w) => staleFor(w.updatedAt),
     },
@@ -225,10 +226,10 @@ export default function AdminOpsPage() {
   return (
     <div className="space-y-8">
       <AdminPageHeader
-        title="运维"
-        description={`服务状态、僵尸任务与数据清理${
+        title="服务器"
+        description={`运行状态、卡住的任务、备份和清理${
           data?.generatedAt
-            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString()}`
+            ? `　·　更新于 ${new Date(data.generatedAt).toLocaleString("zh-CN")}`
             : ""
         }`}
         actions={
@@ -271,10 +272,10 @@ export default function AdminOpsPage() {
             清理完成
           </p>
           <p className="text-muted-foreground text-xs">
-            删除终结任务 {lastCleanup.deletedTasks} 条　删除 workflow{" "}
+            删除旧任务 {lastCleanup.deletedTasks} 条　删除旧流程{" "}
             {lastCleanup.deletedWorkflows} 条　过期订单{" "}
-            {lastCleanup.expiredOrders} 笔　回收僵尸任务{" "}
-            {lastCleanup.recycledZombieTasks} 条　回收僵尸 workflow{" "}
+            {lastCleanup.expiredOrders} 笔　结束卡住的任务{" "}
+            {lastCleanup.recycledZombieTasks} 条　结束卡住的旧流程{" "}
             {lastCleanup.recycledZombieWorkflows} 条　裁剪候选{" "}
             {lastCleanup.prunedAttempts} 条（清理文件{" "}
             {lastCleanup.prunedAttemptFiles} 个）
@@ -299,7 +300,7 @@ export default function AdminOpsPage() {
           isLoading={isLoading}
         />
         <StatCard
-          label="对象存储"
+          label="文件存在哪"
           value={data ? (data.storage.r2Configured ? "R2" : "本地盘") : "-"}
           valueClassName={
             data && !data.storage.r2Configured ? "text-amber-600" : undefined
@@ -318,14 +319,14 @@ export default function AdminOpsPage() {
           isLoading={isLoading}
         />
         <StatCard
-          label="Redis"
-          value={data ? (data.redisConfigured ? "已配置" : "内存降级") : "-"}
+          label="限流（Redis）"
+          value={data ? (data.redisConfigured ? "已配置" : "没配置") : "-"}
           valueClassName={
             data && !data.redisConfigured ? "text-amber-600" : undefined
           }
           hint={
             data && !data.redisConfigured
-              ? "限流走进程内存，多实例不同步"
+              ? "限流记在进程内存里，只适合单台"
               : "限流与缓存走 Redis"
           }
           isLoading={isLoading}
@@ -352,10 +353,10 @@ export default function AdminOpsPage() {
 
       <section>
         <h2 className="mb-3 text-lg font-medium">
-          僵尸任务
+          卡住的任务
           {data && (
             <span className="text-muted-foreground ml-2 text-sm font-normal">
-              超过 {data.zombies.thresholdMinutes} 分钟无更新仍在处理中
+              超过 {data.zombies.thresholdMinutes} 分钟没有进展
             </span>
           )}
         </h2>
@@ -365,19 +366,19 @@ export default function AdminOpsPage() {
           rowKey={(t) => t.id}
           isLoading={isLoading}
           error={errorMessage}
-          emptyText="无僵尸任务"
+          emptyText="没有卡住的任务"
         />
       </section>
 
       <section>
-        <h2 className="mb-3 text-lg font-medium">僵尸 Workflow</h2>
+        <h2 className="mb-3 text-lg font-medium">卡住的旧流程</h2>
         <DataTable
           columns={workflowColumns}
           rows={data?.zombies.workflows ?? []}
           rowKey={(w) => w.id}
           isLoading={isLoading}
           error={errorMessage}
-          emptyText="无僵尸 workflow"
+          emptyText="没有卡住的旧流程"
         />
       </section>
 
@@ -409,9 +410,9 @@ export default function AdminOpsPage() {
       <ConfirmDialog
         open={cleanupOpen}
         onOpenChange={setCleanupOpen}
-        title="立即执行数据清理"
-        description="将删除 30 天前已终结的任务与 workflow、把超 24 小时未支付的订单置为已过期、回收超过 15 分钟无更新的僵尸任务与 workflow，并裁剪多余的生成候选（含其文件）。此操作不可撤销。"
-        confirmText="执行清理"
+        title="清理旧数据"
+        description="会删除 30 天前已结束的任务，把超过 24 小时没付款的订单标为过期，结束卡住超过 15 分钟的任务，并删掉逐镜生成里多余的旧版本和文件。删掉后找不回来。"
+        confirmText="确定清理"
         confirmVariant="destructive"
         onConfirm={async () => {
           await cleanupMutation.mutateAsync();

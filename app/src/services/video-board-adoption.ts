@@ -27,6 +27,7 @@ import { privateDerivedFilePath } from "@/services/assets/derived-media";
 import { WritingHttpError } from "@/services/screenplay/errors";
 import { readVideoBoardResult } from "./video-board-generation";
 import { videoEditTimelineData } from "./video-edit";
+import { acceptByAuthor } from "./video-quality";
 import { lockVideoBoard, requireVideoBoardProject } from "./video-board-store";
 const execute = promisify(execFile);
 
@@ -194,8 +195,10 @@ export async function adoptVideoBoardResult(
           videoBoardCardInputHash(result.snapshot.card);
         if (
           !current ||
-          current.version !== result.snapshot.card.version ||
-          videoBoardCardInputHash(current) !== originalHash ||
+          // 作者看着片子直接选用时，内容后来改过也可以接着用。
+          (review?.decision?.by !== "author" &&
+            (current.version !== result.snapshot.card.version ||
+              videoBoardCardInputHash(current) !== originalHash)) ||
           review?.id !== request.reviewId ||
           (director && row?.version !== director.boardVersion) ||
           (!review.decision?.approved &&
@@ -278,7 +281,19 @@ export async function adoptVideoBoardResult(
       } else {
         if (request.reviewId && clips.some((c) => c.cardId === result.cardId))
           throw new WritingHttpError("此卡已在时间线中，请选择原位替换", 409);
-        clips.push({ ...clip, clipId });
+        // 按片段顺序放，先用后面的段也不会乱。
+        const row = await readVideoBoardRow(projectId, db);
+        const order = row
+          ? videoBoardDocumentSchema
+              .parse(row.document)
+              .cards.map((card) => card.id)
+          : [];
+        const place = order.indexOf(result.cardId);
+        const later =
+          place < 0
+            ? -1
+            : clips.findIndex((c) => order.indexOf(c.cardId ?? "") > place);
+        clips.splice(later < 0 ? clips.length : later, 0, { ...clip, clipId });
       }
       if (clips.length > 500)
         throw new WritingHttpError("时间线最多容纳500个片段", 409);
@@ -293,6 +308,45 @@ export async function adoptVideoBoardResult(
     },
     { timeout: 30_000 }
   );
+}
+
+export const pickVideoBoardResultSchema = z
+  .object({
+    action: z.literal("use"),
+    resultId: z.string().min(1).max(160),
+  })
+  .strict();
+/** 作者说“就用这条”：检查过就放进剪辑，同一段已有的原位替换。 */
+export async function pickVideoBoardResult(
+  userId: string,
+  projectId: string,
+  resultId: string
+): Promise<{
+  state: "checking" | "used";
+  concern?: string;
+}> {
+  await requireVideoBoardProject(userId, projectId);
+  const accepted = await acceptByAuthor(userId, projectId, resultId);
+  if (accepted.state === "checking") return { state: "checking" };
+  const result = await readVideoBoardResult(userId, resultId);
+  const timeline = videoEditTimelineData(
+    await prisma.videoEditTimeline.findUnique({ where: { projectId } })
+  );
+  if (!timeline.clips.some((clip) => clip.resultId === resultId)) {
+    const old = timeline.clips.find((clip) => clip.cardId === result.cardId);
+    const adopted = await adoptVideoBoardResult(userId, projectId, {
+      operationId: randomUUID(),
+      resultId,
+      expectedTimelineVersion: timeline.version,
+      reviewId: accepted.reviewId,
+      ...(old && { replaceClipId: old.clipId ?? `scene:${old.sceneId}` }),
+    });
+    if ("conflict" in adopted) throw new WritingHttpError(adopted.error, 409);
+  }
+  return {
+    state: "used",
+    ...(accepted.concern && { concern: accepted.concern }),
+  };
 }
 
 export const undoReviewedAdoptionSchema = z

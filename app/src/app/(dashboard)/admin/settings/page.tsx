@@ -35,8 +35,8 @@ interface ConfigItem {
 
 /** 分组展示顺序与中文名 */
 const GROUP_LABELS: Array<{ key: ConfigItem["group"]; label: string }> = [
-  { key: "credits", label: "积分与激励" },
-  { key: "pricing", label: "生成定价" },
+  { key: "credits", label: "送积分" },
+  { key: "pricing", label: "生成价格" },
   { key: "limits", label: "上限" },
   { key: "feature", label: "功能开关" },
 ];
@@ -129,8 +129,8 @@ export default function AdminSettingsPage() {
   return (
     <div>
       <AdminPageHeader
-        title="系统设置"
-        description="运营期可调的数值：注册赠送、签到与邀请奖励、各类生成单价。留空的项使用代码内默认值。"
+        title="积分和价格"
+        description="注册、签到、邀请送多少，每样生成花多少。改完最多 1 分钟生效。"
       />
 
       {!isSuperAdmin && (
@@ -170,18 +170,15 @@ export default function AdminSettingsPage() {
                     return (
                       <div
                         key={item.key}
-                        className="flex flex-wrap items-start gap-4 px-4 py-3"
+                        className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-foreground text-sm font-medium">
                               {item.label}
                             </span>
-                            <code className="text-muted-foreground bg-secondary/60 rounded px-1.5 py-0.5 font-mono text-[11px]">
-                              {item.key}
-                            </code>
                             {!isDefault && (
-                              <span className="bg-primary/15 text-primary rounded px-1.5 py-0.5 text-[10px]">
+                              <span className="bg-primary/15 text-primary rounded px-1.5 py-0.5 text-xs">
                                 已改（默认 {String(item.default)}）
                               </span>
                             )}
@@ -204,6 +201,7 @@ export default function AdminSettingsPage() {
                         <div className="flex shrink-0 items-center gap-2">
                           {item.type === "boolean" ? (
                             <select
+                              aria-label={item.label}
                               value={shown}
                               disabled={!isSuperAdmin || saving}
                               onChange={(e) =>
@@ -211,12 +209,13 @@ export default function AdminSettingsPage() {
                               }
                               className="border-border bg-input text-foreground focus:border-primary focus:ring-primary/40 w-28 rounded-lg border px-2 py-1.5 text-sm focus:ring-2 focus:outline-none disabled:opacity-50"
                             >
-                              <option value="true">true</option>
-                              <option value="false">false</option>
+                              <option value="true">开</option>
+                              <option value="false">关</option>
                             </select>
                           ) : (
                             <input
                               type={item.type === "string" ? "text" : "number"}
+                              aria-label={item.label}
                               value={shown}
                               min={item.min}
                               max={item.max}

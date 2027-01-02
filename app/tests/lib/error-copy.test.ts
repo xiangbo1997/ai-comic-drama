@@ -49,7 +49,7 @@ describe("toFriendlyError", () => {
   });
 
   it("未配置模型：附「去配置模型」出口，保留服务端中文指引", () => {
-    const raw = "请先在「设置 > AI 模型配置」中配置大语言模型";
+    const raw = "请先在「模型配置」中配置文字模型";
     const fe = toFriendlyError(new Error(raw), "解析失败");
     expect(fe.message).toBe(raw);
     expect(fe.cta).toEqual({

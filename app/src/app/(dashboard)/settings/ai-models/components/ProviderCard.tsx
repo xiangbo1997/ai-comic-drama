@@ -1,27 +1,25 @@
 "use client";
 
 import { useState } from "react";
-import {
-  Check,
-  X,
-  Loader2,
-  Settings,
-  Trash2,
-  TestTube,
-  Star,
-  Edit3,
-  Plus,
-  AlertTriangle,
-  Power,
-} from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import type { AIProvider, UserConfig } from "./types";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useToast } from "@/components/ui/toast";
 import { usesChatGPTSpeechTest } from "@/lib/tts-connectivity";
 
 interface ProviderCardProps {
   provider: AIProvider;
   config?: UserConfig;
+  /** 生成时实际会用的那一个 */
+  inUse?: boolean;
   onConfigure: () => void;
   onRefresh: () => void;
   onEditProvider?: () => void;
@@ -31,6 +29,7 @@ interface ProviderCardProps {
 export function ProviderCard({
   provider,
   config,
+  inUse = false,
   onConfigure,
   onRefresh,
   onEditProvider,
@@ -59,9 +58,7 @@ export function ProviderCard({
       const data = await res.json();
       if (data.success) {
         toast.success(
-          testSpeech || isJimengCli
-            ? data.message
-            : `连接成功！延迟: ${data.latency}ms`
+          testSpeech || isJimengCli ? data.message : "连接成功，可以使用"
         );
       } else {
         toast.error(
@@ -87,7 +84,7 @@ export function ProviderCard({
       });
       if (!res.ok) throw new Error("设置失败");
       onRefresh();
-      toast.success("已设为默认");
+      toast.success(`以后用${provider.name}`);
     } catch {
       toast.error("设置失败");
     }
@@ -104,11 +101,7 @@ export function ProviderCard({
       });
       if (!res.ok) throw new Error("操作失败");
       onRefresh();
-      toast.success(
-        nextEnabled
-          ? "已启用：该配置将参与生成"
-          : "已停用：生成时不再选中该配置"
-      );
+      toast.success(nextEnabled ? "已重新启用" : "已停用，生成时不会再用它");
     } catch {
       toast.error("操作失败");
     }
@@ -118,9 +111,9 @@ export function ProviderCard({
     if (!config) return;
     // 删默认配置单独告知后果：该分类将失去默认模型，后续生成可能失败
     const ok = await toast.confirm(
-      config.isDefault
-        ? "此配置是当前分类的默认模型。\n删除后该分类将没有默认配置，相关生成可能失败，需重新指定默认或新建配置。确定删除？"
-        : "确定要删除此配置吗？"
+      inUse
+        ? "现在正在用这个服务。删除后要另选一个，这类内容才能继续生成。确定删除吗？"
+        : "确定删除这个服务的密钥和设置吗？"
     );
     if (!ok) return;
     try {
@@ -129,223 +122,183 @@ export function ProviderCard({
       });
       if (!res.ok) throw new Error("删除失败");
       onRefresh();
-      toast.success("配置已删除");
+      toast.success("已删除");
     } catch {
       toast.error("删除失败");
     }
   };
 
-  // 停用态整卡降灰（保留操作按钮可点，便于重新启用），传达「不参与生成」
-  const isDisabled = Boolean(config && !config.isEnabled);
+  const protocol = config?.apiProtocol || provider.apiProtocol;
+  const expiresAt =
+    config?.authType === "CHATGPT_TOKEN" ? config.tokenExpiresAt : null;
+  // 倒计时只在打开页面时算一次
+  const [now] = useState(() => Date.now());
+  const daysLeft = expiresAt
+    ? Math.ceil((new Date(expiresAt).getTime() - now) / 86_400_000)
+    : null;
+  const model =
+    provider.models.find((m) => m.id === config?.selectedModel)?.name ||
+    config?.selectedModel;
+  const testLabel = isJimengCli
+    ? "检查授权和模型"
+    : testSpeech
+      ? "测试语音合成"
+      : "测试连接";
+
+  if (!config)
+    return (
+      <li className="flex items-center justify-between gap-3 py-3">
+        <div className="min-w-0">
+          <h3 className="font-medium">{provider.name}</h3>
+          {provider.description && (
+            <p className="text-muted-foreground mt-0.5 text-sm">
+              {provider.description}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 gap-2">
+          {(onEditProvider || onDeleteProvider) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11"
+                  aria-label={`${provider.name}的更多操作`}
+                >
+                  更多
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onEditProvider}>
+                  修改服务信息
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={onDeleteProvider}
+                >
+                  删除这个服务
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            aria-label={`接入${provider.name}`}
+            onClick={onConfigure}
+          >
+            接入
+          </Button>
+        </div>
+      </li>
+    );
 
   return (
-    <div
-      className={`border-border bg-card rounded-xl border p-5 ${
-        isDisabled ? "opacity-60" : ""
-      }`}
-    >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-3">
-            <h3 className="text-foreground text-lg font-semibold">
-              {provider.name}
-            </h3>
-            {provider.isCustom && (
-              // 状态徽章统一走 Badge 语义变体（走 token，替代裸色阶，a4 P1-4）
-              <Badge variant="info">自定义</Badge>
-            )}
-            {isDisabled && <Badge variant="secondary">已停用</Badge>}
-            {config?.isDefault && (
-              <Badge variant="warning">
-                <Star size={12} fill="currentColor" />
-                默认
-              </Badge>
-            )}
-            {config?.testStatus === "SUCCESS" && (
-              <Badge variant="success">
-                <Check size={12} />
-                已连接
-              </Badge>
-            )}
-            {config?.testStatus === "FAILED" && (
-              <Badge variant="destructive">
-                <X size={12} />
-                连接失败
-              </Badge>
-            )}
-            {(config?.apiProtocol || provider.apiProtocol) === "jimeng-cli" &&
-              config && <Badge>服务器 OAuth</Badge>}
-            {config?.authType === "CHATGPT_TOKEN" && (
-              <Badge variant="warning">ChatGPT Token</Badge>
-            )}
-          </div>
-          {config?.authType === "CHATGPT_TOKEN" &&
-            config.tokenExpiresAt &&
-            (() => {
-              const expires = new Date(config.tokenExpiresAt);
-              const now = new Date();
-              const daysLeft = Math.ceil(
-                (expires.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-              );
-              if (daysLeft <= 0) {
-                return (
-                  <div className="mt-1 flex items-center gap-1 text-xs text-red-400">
-                    <AlertTriangle size={12} />
-                    Token 已过期，请重新获取
-                  </div>
-                );
-              }
-              if (daysLeft <= 7) {
-                return (
-                  <div className="mt-1 flex items-center gap-1 text-xs text-yellow-400">
-                    <AlertTriangle size={12} />
-                    Token 将在 {daysLeft} 天后过期
-                  </div>
-                );
-              }
-              return null;
-            })()}
-          <p className="text-muted-foreground mb-3 text-sm">
-            {provider.description}
-          </p>
-
-          {config ? (
-            <div className="text-foreground text-sm">
-              {(config.apiProtocol || provider.apiProtocol) !==
-                "jimeng-cli" && (
-                <>
-                  <span className="text-muted-foreground">API Key: </span>
-                  <code className="bg-secondary rounded px-2 py-0.5">
-                    {config.apiKeyMasked}
-                  </code>
-                </>
-              )}
-              {config.selectedModel && (
-                <span className="ml-4">
-                  <span className="text-muted-foreground">模型: </span>
-                  {provider.models.find((m) => m.id === config.selectedModel)
-                    ?.name || config.selectedModel}
-                </span>
-              )}
-              {testSpeech && (
-                <p className="text-muted-foreground mt-1 text-xs" role="status">
-                  {testing
-                    ? "正在测试语音合成…"
-                    : "语音测试会生成一小段音频，供应方可能计费。"}
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">未配置</p>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {provider.isCustom && (
-            <>
-              {onEditProvider && (
-                <button
-                  onClick={onEditProvider}
-                  className="text-muted-foreground hover:bg-secondary hover:text-primary rounded-lg p-2 transition"
-                  title="编辑提供商"
-                >
-                  <Edit3 size={18} />
-                </button>
-              )}
-              {onDeleteProvider && (
-                <button
-                  onClick={onDeleteProvider}
-                  className="text-muted-foreground hover:bg-secondary rounded-lg p-2 transition hover:text-red-400"
-                  title="删除提供商"
-                >
-                  <Trash2 size={18} />
-                </button>
-              )}
-            </>
-          )}
-          {config && (
-            <>
-              <button
-                onClick={toggleEnabled}
-                className={`hover:bg-secondary rounded-lg p-2 transition ${
-                  config.isEnabled
-                    ? "text-muted-foreground hover:text-foreground"
-                    : "text-red-400 hover:text-red-300"
-                }`}
-                title={
-                  config.isEnabled
-                    ? "停用（生成时不再选中该配置）"
-                    : "启用（让该配置参与生成）"
-                }
-              >
-                <Power size={18} />
-              </button>
-              <button
-                onClick={testConnection}
-                disabled={testing}
-                aria-busy={testing || undefined}
-                className="text-muted-foreground hover:bg-secondary hover:text-foreground rounded-lg p-2 transition"
-                title={
-                  isJimengCli
-                    ? "检查即梦授权和模型"
-                    : testSpeech
-                      ? "测试语音合成"
-                      : "测试连接"
-                }
-              >
-                {testing ? (
-                  <Loader2 size={18} className="animate-spin" />
-                ) : (
-                  <TestTube size={18} />
-                )}
-                {isJimengCli && (
-                  <span className="ml-1 text-xs">
-                    {testing ? "正在检查即梦授权…" : "检查授权和模型"}
-                  </span>
-                )}
-              </button>
-              {!config.isDefault && (
-                <button
-                  onClick={setAsDefault}
-                  className="text-muted-foreground hover:bg-secondary rounded-lg p-2 transition hover:text-yellow-400"
-                  title="设为默认"
-                >
-                  <Star size={18} />
-                </button>
-              )}
-              {!provider.isCustom && (
-                <button
-                  onClick={deleteConfig}
-                  className="text-muted-foreground hover:bg-secondary rounded-lg p-2 transition hover:text-red-400"
-                  title="删除配置"
-                >
-                  <Trash2 size={18} />
-                </button>
-              )}
-            </>
-          )}
-          <button
-            onClick={onConfigure}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 transition ${
-              config
-                ? "bg-secondary text-foreground hover:bg-secondary/80"
-                : "bg-primary text-foreground hover:bg-primary/90"
-            }`}
-          >
-            {config ? (
-              <>
-                <Settings size={16} />
-                修改
-              </>
-            ) : (
-              <>
-                <Plus size={16} />
-                配置
-              </>
-            )}
-          </button>
-        </div>
+    <li className="border-border bg-card rounded-xl border p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-lg font-semibold">{provider.name}</h3>
+        {!config.isEnabled ? (
+          <Badge variant="secondary">已停用</Badge>
+        ) : inUse ? (
+          <Badge variant="success">
+            <Check size={12} />
+            正在使用
+          </Badge>
+        ) : (
+          <Badge variant="secondary">备用</Badge>
+        )}
+        {config.testStatus === "FAILED" ? (
+          <Badge variant="destructive">连接失败</Badge>
+        ) : config.testStatus !== "SUCCESS" ? (
+          <Badge variant="warning">还没测试</Badge>
+        ) : null}
       </div>
-    </div>
+      <p className="text-muted-foreground mt-2 text-sm break-words">
+        {model ? `模型 ${model}` : "还没选模型"}
+        {protocol !== "jimeng-cli" &&
+          config.apiKeyMasked &&
+          `，密钥 ${config.apiKeyMasked}`}
+        {protocol === "jimeng-cli" && "，使用服务器上已登录的即梦账号"}
+      </p>
+      {daysLeft !== null && daysLeft <= 7 && (
+        <p className="text-destructive mt-1 text-sm">
+          {daysLeft <= 0
+            ? "ChatGPT 登录凭证已过期，请点“修改”重新填写。"
+            : `ChatGPT 登录凭证还有 ${daysLeft} 天过期。`}
+        </p>
+      )}
+      {testSpeech && (
+        <p className="text-muted-foreground mt-1 text-sm" role="status">
+          {testing
+            ? "正在测试语音合成…"
+            : "语音测试会生成一小段音频，供应方可能计费。"}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {config.isEnabled && !inUse && (
+          <Button type="button" className="h-11" onClick={setAsDefault}>
+            改用这个
+          </Button>
+        )}
+        {!config.isEnabled && (
+          <Button type="button" className="h-11" onClick={toggleEnabled}>
+            重新启用
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11"
+          onClick={testConnection}
+          disabled={testing}
+          aria-busy={testing || undefined}
+        >
+          {testing && <Loader2 className="animate-spin" />}
+          {testing ? "正在测试…" : testLabel}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11"
+          onClick={onConfigure}
+        >
+          修改
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11"
+              aria-label={`${provider.name}的更多操作`}
+            >
+              更多
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {onEditProvider && (
+              <DropdownMenuItem onSelect={onEditProvider}>
+                修改服务信息
+              </DropdownMenuItem>
+            )}
+            {config.isEnabled && (
+              <DropdownMenuItem onSelect={toggleEnabled}>
+                停用，保留设置
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={onDeleteProvider ?? deleteConfig}
+            >
+              {onDeleteProvider ? "删除这个服务" : "删除密钥和设置"}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </li>
   );
 }

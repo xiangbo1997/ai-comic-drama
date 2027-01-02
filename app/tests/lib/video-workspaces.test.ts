@@ -9,6 +9,6 @@ describe("video workspace links", () => {
   });
 
   it("opens legacy projects in the scene editor so existing videos remain visible", () => {
-    expect(videoGenerationHref("episode-b")).toBe("/editor/episode-b?legacy=1");
+    expect(videoGenerationHref("episode-b")).toBe("/editor/episode-b");
   });
 });

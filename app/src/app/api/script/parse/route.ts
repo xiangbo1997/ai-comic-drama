@@ -119,7 +119,7 @@ export async function POST(request: NextRequest) {
     const llmConfig = await getUserLLMConfig(session.user.id);
     if (!llmConfig) {
       return NextResponse.json(
-        { error: "请先在「设置 > AI 模型配置」中配置大语言模型" },
+        { error: "请先在「模型配置」中配置文字模型" },
         { status: 400 }
       );
     }

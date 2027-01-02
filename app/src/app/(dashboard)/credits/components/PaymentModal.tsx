@@ -62,7 +62,7 @@ export function PaymentModal({
           </div>
           <div className="mb-2 flex items-center justify-between">
             <span className="text-muted-foreground">积分</span>
-            <span className="font-medium text-yellow-400">
+            <span className="text-foreground font-medium">
               {selectedProduct.credits} 积分
             </span>
           </div>
@@ -153,7 +153,7 @@ export function PaymentModal({
             <button
               onClick={onConfirm}
               disabled={!selectedMethod || isPending}
-              className="bg-primary hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg py-3 font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 flex w-full items-center justify-center gap-2 rounded-lg py-3 font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isPending ? (
                 <>

@@ -28,6 +28,23 @@ export function assetLine(card: VideoBoardCard, ids?: string[]) {
   return shotLabel + (aliases.join(" ") || noPicture);
 }
 
+/** 参考图变了以后，重写正文里的资产行。别的字不动。 */
+export function syncAssetLines(card: VideoBoardCard) {
+  if (!hasEpisodeMentions(card.prompt)) return card.prompt;
+  const shots = card.direction?.shots;
+  let index = -1;
+  return card.prompt
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith(segmentLabel)) return assetLine(card);
+      if (/^镜头 \d+：\r?$/u.test(line)) index++;
+      if (line.startsWith(shotLabel) && shots?.[index])
+        return assetLine(card, shots[index].referenceIds ?? []);
+      return line;
+    })
+    .join("\n");
+}
+
 // 取消勾选再选回时，选中顺序可能改变。图号只由附件顺序决定，别名中可以含空格。
 function sameImages(actual: string | undefined, expected: string) {
   if (actual === expected) return true;
@@ -85,7 +102,9 @@ export function compileVideoBoardCardPrompt(
     const task = actual?.tasks[0];
     if (!actual || !task || actual.tasks.length !== 1)
       throw Error("复杂镜头需先按方案拆为独立生成卡，不能合并提交。");
-    const prompt = compileMuseTaskPrompt(card, task, concise);
+    const prompt = card.promptEdited
+      ? card.prompt
+      : compileMuseTaskPrompt(card, task, concise);
     // 早期 Muse 编排曾把第一张图片别名误写在总提示词开头，例如
     // “@王秀兰-1真人实拍…”。别名必须属于本卡已绑定的图片，且去掉后其余
     // 文本必须逐字等于当前编译结果，才允许兼容读取。任何其他改动仍阻断。
@@ -188,6 +207,7 @@ export function museRepairSubmission(
   const full = submissionPrompt + "\n" + guidance;
   const plan = card.generationPlan;
   if (
+    card.promptEdited ||
     full.length <= MUSE_UNIT_PROMPT_MAX ||
     !plan?.shootingUnit ||
     !plan.promptVersion

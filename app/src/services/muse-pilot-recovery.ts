@@ -113,7 +113,7 @@ export async function readPilotFailure(
     text:
       `第 1 集 1-1 的 ${rows.length} 段均在提交 Muse 前失败。后台复核的提示词或参考图与保存的版本不一致，没有生成视频。` +
       (refunded
-        ? `已退回 ${total} 积分，本次消耗 0 积分。可以在这里重新核价，确认费用后才会重试。`
+        ? `已退回 ${total} 积分，本次消耗 0 积分。可以在这里重新报价，确认费用后才会重试。`
         : "退款尚未核实，请稍后查询原任务。"),
   };
 }
@@ -140,7 +140,7 @@ export async function requeuePilot(
 ) {
   const failure = await readPilotFailure(db, userId, projectId);
   const changed = () =>
-    new WritingHttpError("原任务、素材或费用已变化，请重新核价。", 409);
+    new WritingHttpError("原任务、素材或费用已变化，请重新报价。", 409);
   if (
     !failure?.key ||
     key !== failure.key ||

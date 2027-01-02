@@ -45,6 +45,9 @@ const filterSchema = z.enum([
   "dreampurple",
 ]);
 
+/** 一段最多放几个音效。再多就听不清台词。 */
+export const MAX_SFX_PER_CLIP = 2;
+
 export const videoEditClipSchema = z.object({
   clipId: z.string().min(1).max(200).optional(),
   cardId: z.string().min(1).max(160).optional(),
@@ -125,7 +128,19 @@ export const videoEditActionSchema = z.discriminatedUnion("action", [
     direction: z.enum(["earlier", "later"]),
     expectedVersion,
   }),
+  z.object({
+    action: z.literal("place"),
+    sceneId,
+    /** 放到第几个，从 1 数。 */
+    position: z.number().int().min(1).max(500),
+    expectedVersion,
+  }),
   z.object({ action: z.literal("remove"), sceneId, expectedVersion }),
+  /** 撤销刚才那一步。凭据由服务端签发，只在之后没有别的改动时有效。 */
+  z.object({
+    action: z.literal("undo"),
+    token: z.string().min(1).max(60_000),
+  }),
   z.object({
     action: z.literal("transitions"),
     transitions: z.array(transitionSchema).max(499),
@@ -138,6 +153,8 @@ export type VideoEditAction = z.infer<typeof videoEditActionSchema>;
 export interface VideoEditTimelineData {
   version: number;
   clips: VideoEditClip[];
+  /** 撤销这一步用的凭据。太大时没有。 */
+  undo?: string;
 }
 
 export interface VideoEditCandidate {
@@ -262,13 +279,13 @@ export function videoEditSpeechFits(clip: VideoEditClip, sourceAudioMs = 0) {
 }
 
 export function videoEditTransitions(clips: VideoEditClip[]) {
-  return clips
-    .slice(0, -1)
-    .map((clip, index) =>
-      clip.outgoingTransition?.nextSceneId === clips[index + 1].sceneId
-        ? clip.outgoingTransition.transition
-        : { type: "none" as const, duration: 0 }
-    );
+  return clips.slice(0, -1).map((clip, index) =>
+    // 0 秒的转场看不出来，就是直接切。
+    clip.outgoingTransition?.nextSceneId === clips[index + 1].sceneId &&
+    clip.outgoingTransition.transition.duration > 0
+      ? clip.outgoingTransition.transition
+      : { type: "none" as const, duration: 0 }
+  );
 }
 
 export function applyVideoEditTimeline<T extends { id: string }>(

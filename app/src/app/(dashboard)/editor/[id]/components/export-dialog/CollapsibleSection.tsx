@@ -49,7 +49,7 @@ export function ToggleRow({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between">
+    <label className="flex min-h-11 cursor-pointer items-center justify-between">
       <span className="text-sm">{label}</span>
       <button
         type="button"

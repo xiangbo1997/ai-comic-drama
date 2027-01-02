@@ -1,4 +1,6 @@
 "use client";
+
+import { Button } from "@/components/ui/button";
 import { useState, useRef } from "react";
 import { CHARACTER_SHEET_INTENT } from "@/lib/assets/character-sheet";
 import type { VideoBoardCard } from "@/lib/video-board";
@@ -56,7 +58,7 @@ export function MuseReferences({
       return;
     }
     if (images + media.length >= 10) {
-      setError("已用满 10 个附件，请移除部分素材后重试。");
+      setError("最多 10 样，请先去掉几样。");
       return;
     }
     setUploading(true);
@@ -75,7 +77,7 @@ export function MuseReferences({
       if (!response.ok || !data.media)
         throw new Error(data.error || "上传失败，请重试。");
       change({ media: [...media, data.media] });
-      setNotice("已添加到本卡，请保存画板后核对提示词。");
+      setNotice("已放进这一段。");
       setFile(undefined);
       if (picker.current) picker.current.value = "";
     } catch (e) {
@@ -88,21 +90,29 @@ export function MuseReferences({
   return (
     <details className="border-border rounded-lg border p-3">
       <summary className="cursor-pointer text-sm">
-        Muse 声音、视频与首尾帧 · 已用 {images + media.length}/10 个附件
+        声音样本、参考视频和结尾画面，已用 {images + media.length}/10
       </summary>
       <fieldset
         disabled={disabled || uploading}
         className="mt-3 min-w-0 space-y-3 text-sm"
       >
         <p className="text-muted-foreground text-xs leading-5">
-          上传已获授权的声音样本、参考视频或文档。单件 ≤40 MiB，合计 ≤100
-          MiB，视频 ≤120 秒。音色由模型参考，无法保证完全一致。
+          可以传声音样本、参考视频或文档。单个不超过 40 MB，合计不超过 100
+          MB，视频不超过 120 秒。声音只是参考，不保证一模一样。
         </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => picker.current?.click()}
+        >
+          {file ? `换一个，已选 ${file.name}` : "从电脑里选一个"}
+        </Button>
         <input
           type="file"
-          aria-label="选择 Muse 参考附件"
+          aria-label="选要传的文件"
           ref={picker}
-          className="block w-full min-w-0 text-xs"
+          className="sr-only"
           accept=".wav,.mp3,.m4a,.ogg,.flac,.opus,.aac,.mp4,.mov,.webm,.3gp,.pdf,.doc,.docx"
           onChange={(e) => {
             setFile(e.target.files?.[0]);
@@ -116,7 +126,7 @@ export function MuseReferences({
             checked={authorized}
             onChange={(e) => setAuthorized(e.target.checked)}
           />
-          我已获授权，可将所选素材交给 Muse 生成视频
+          这些文件我有权使用
         </label>
         <button
           type="button"
@@ -124,7 +134,7 @@ export function MuseReferences({
           disabled={!authorized || !file}
           onClick={upload}
         >
-          {uploading ? "正在核对并上传附件…" : "上传并关联本卡"}
+          {uploading ? "正在上传…" : "上传到这一段"}
         </button>
         {error && (
           <p role="alert" className="text-destructive">
@@ -149,12 +159,12 @@ export function MuseReferences({
                     aria-label={"试听 " + ref.name}
                   />
                   <label className="flex flex-wrap items-center gap-2">
-                    参考声线
+                    谁的声音
                     <input
                       className="bg-background min-w-0 rounded border p-2"
                       list={"cast-" + card.id}
                       maxLength={100}
-                      placeholder="角色名（留空用于本段）"
+                      placeholder="人物名字，不写就是整段"
                       value={ref.role ?? ""}
                       onChange={(e) =>
                         change({
@@ -179,13 +189,11 @@ export function MuseReferences({
                       onClick={() => {
                         const count = onShare(ref);
                         setNotice(
-                          "已关联 " +
-                            count +
-                            " 张同角色卡，保留已有声线及附件已满的卡片。请保存画板。"
+                          "已放进 " + count + " 段。已有声音或放满了的没动。"
                         );
                       }}
                     >
-                      关联到其他已有「{ref.role}」的卡片
+                      有“{ref.role}”的片段都用这个声音
                     </button>
                   )}
                 </>
@@ -222,7 +230,7 @@ export function MuseReferences({
         </datalist>
         {videos.length > 0 && (
           <label className="block">
-            视频用途
+            这段视频拿来做什么
             <select
               className="bg-background mt-1 w-full rounded border p-2"
               value={mode ?? ""}
@@ -232,14 +240,14 @@ export function MuseReferences({
                 })
               }
             >
-              <option value="">动作与运镜参考</option>
-              <option value="edit">编辑 @Video1</option>
-              <option value="extend">从 @Video1 结尾续拍</option>
+              <option value="">参考动作和镜头</option>
+              <option value="edit">在它上面改</option>
+              <option value="extend">接着它的结尾拍</option>
             </select>
           </label>
         )}
         <label className="block">
-          结束画面引导
+          结尾停在哪张图
           <select
             className="bg-background mt-1 w-full rounded border p-2"
             value={endImageId ?? ""}
@@ -247,7 +255,7 @@ export function MuseReferences({
               change({ endImageId: e.target.value || undefined })
             }
           >
-            <option value="">不指定结束图</option>
+            <option value="">不指定</option>
             {card.references
               .filter(
                 (r) =>

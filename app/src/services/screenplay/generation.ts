@@ -181,7 +181,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2027-01-01-v30";
+export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v31";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -2289,6 +2289,12 @@ function prepareWritingContext(
   const requirementsInstruction = built.payload.storyRequirements
     ? "\nstoryRequirements 是当前用户保存的故事需求基准。遵守已填写的受众、核心矛盾、人物目标、创作限制及结局方向。mustKeep 为硬性要求，avoid 为严格禁止，minimize 为尽量避免的偏好，expression 为特殊表达要求。仅偏离 minimize 不构成硬性违规。ending.status 为 undecided 时，故事创意修复不得擅自补定重大结局，后续方案中的结局仅作待用户确认的建议。若原始需求文字已明确结局，沿用作者给出的方向。"
     : "";
+  const adaptationInstruction =
+    settings.creationMode === "faithful_adaptation"
+      ? "\n本作是忠实改编。原稿里的人物、关系、事件先后、因果和结局都照原稿，只做影视化取舍：合并重复场面、把叙述换成看得见的动作和对白。不新增会改变情节走向的人物和事件，原稿没写清的地方列为待核对。"
+      : settings.creationMode === "authorized_adaptation"
+        ? "\n本作是授权改编。以原稿的人物和核心事件为底子，按 mustKeep、expression 和故事需求改写；需求没有提到的部分保持原稿，改动会影响结局或人物关系时说明理由。"
+        : "";
   const endingInstruction =
     ctx.action === "skeleton" &&
     writingStoryRequirements("", settings).ending.status === "undecided"
@@ -2395,7 +2401,7 @@ function prepareWritingContext(
   const feedbackInstruction = built.payload.audienceFeedback?.length
     ? "\naudienceFeedback 是作者录入的前几集真实留存。只据此调整本集对应位置的节奏，例如掉点在开场就把冲突提前，掉点在中段就删解释、补一次局面变化。一集数据不能证明原因，不改已定的人物、情节和结局。"
     : "";
-  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${feedbackInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${endingInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${feedbackInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${adaptationInstruction}${endingInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 

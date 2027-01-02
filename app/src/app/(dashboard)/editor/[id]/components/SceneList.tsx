@@ -387,7 +387,7 @@ function SceneListImpl({
                 });
               }}
               disabled={anyBatchPending || missingImages.length === 0}
-              className="bg-primary hover:bg-primary/90 flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs whitespace-nowrap transition disabled:opacity-50"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs whitespace-nowrap transition disabled:opacity-50"
               title="仅补缺失图片，保留已生成内容；已有图片请在对应分镜重新生成"
             >
               {batchGenerateImagesMutation.isPending ? (

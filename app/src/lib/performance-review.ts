@@ -1,7 +1,7 @@
 /**
  * 发布后数据复盘。按集记录留存曲线和平台后台的几项数据，给出一处修改建议。
  * 记录存在 Project.generationParams.performanceReviews，页面和创作 Agent
- * 都通过 readPerformanceReviews 读取。
+ * 都走 services/performance-review.ts。
  */
 import { z } from "zod";
 
@@ -127,3 +127,12 @@ export function reviewPerformance(
     ].join(""),
   };
 }
+
+/** “看完比例 32%，转发率 1%”。 */
+export const performanceLine = (review: PerformanceInput) =>
+  [
+    ...PERFORMANCE_METRICS.filter(({ key }) => review[key] !== undefined).map(
+      ({ key, label, unit }) => `${label} ${review[key]}${unit}`
+    ),
+    ...(review.points.length ? [`留存曲线 ${review.points.length} 个点`] : []),
+  ].join("，");

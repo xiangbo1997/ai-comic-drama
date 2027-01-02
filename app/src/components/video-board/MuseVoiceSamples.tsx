@@ -52,13 +52,18 @@ export function MuseVoiceSamples({
     attached: number;
     skipped: string[];
   }>();
-  if (!speakers.length && !result) return null;
+  if (!speakers.length && !result)
+    return (
+      <p className="text-muted-foreground text-sm">
+        现在不用做。会说话的人都有样本了，或者用的视频模型不收声音样本，可以到剪辑时再配音。
+      </p>
+    );
   const cardsOf = (assetId: string) =>
     speakers.find((s) => s.assetId === assetId)?.cards ?? 0;
   const usable = quote?.voices.filter((v) => !v.issue) ?? [];
 
   async function check() {
-    setBusy("正在核对音色和价格…");
+    setBusy("正在算价钱…");
     setError("");
     setResult(undefined);
     try {
@@ -102,16 +107,16 @@ export function MuseVoiceSamples({
   }
   return (
     <section
-      aria-label="角色声音样本"
+      aria-label="人物声音样本"
       className="border-border bg-card space-y-3 rounded-xl border p-4 text-sm"
     >
-      <h2 className="font-semibold">角色声音样本</h2>
+      <h2 className="font-semibold">人物声音样本</h2>
       {speakers.length > 0 && (
         <p className="text-muted-foreground text-xs leading-5">
-          {speakers.length} 个说话的角色还没有声音样本：
+          {speakers.length} 个会说话的人还没有声音样本：
           {speakers.map((s) => s.name).join("、")}
-          。样本随卡片交给 Muse
-          参考，但试拍中成片嗓音没有明显靠近样本，建议先给一条试听。声音要统一时用后期配音。
+          。样本会一起发给 Muse
+          参考，但不保证像。先拍一段听听，声音一定要统一的话，剪辑时再配音更稳。
         </p>
       )}
       {!quote && speakers.length > 0 && (
@@ -121,7 +126,7 @@ export function MuseVoiceSamples({
           disabled={disabled || !!busy}
           onClick={check}
         >
-          给说话的角色配声音样本
+          做声音样本，先报价
         </Button>
       )}
       {quote && (
@@ -130,7 +135,7 @@ export function MuseVoiceSamples({
             {quote.voices.map((v) => (
               <li key={v.assetId}>
                 {v.name || speakers.find((s) => s.assetId === v.assetId)?.name}
-                {v.voiceName && "，" + v.voiceName}，{cardsOf(v.assetId)} 张卡，
+                {v.voiceName && "，" + v.voiceName}，{cardsOf(v.assetId)} 段，
                 {v.issue ? (
                   <span className="text-destructive">{v.issue}</span>
                 ) : v.media ? (
@@ -138,7 +143,7 @@ export function MuseVoiceSamples({
                 ) : v.cost ? (
                   v.cost + " 积分"
                 ) : (
-                  "和前面的角色同音色"
+                  "和前面的人同一个声音"
                 )}
               </li>
             ))}
@@ -150,8 +155,8 @@ export function MuseVoiceSamples({
               onClick={confirm}
             >
               {quote.total
-                ? "合成并挂上，" + quote.total + " 积分"
-                : "挂到对应卡片"}
+                ? "同意，花 " + quote.total + " 积分"
+                : "放进对应的片段"}
             </Button>
             <Button
               size="sm"
@@ -172,7 +177,7 @@ export function MuseVoiceSamples({
       )}
       {result && (
         <div role="status" className="space-y-1">
-          <p>已挂上 {result.attached} 处，请保存画板。</p>
+          <p>已放进 {result.attached} 段。</p>
           {result.skipped.map((text) => (
             <p key={text} className="text-muted-foreground text-xs">
               {text}

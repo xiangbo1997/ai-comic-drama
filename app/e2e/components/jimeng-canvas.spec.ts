@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMore } from "./video-studio-page";
 
 const endpoint = "/api/projects/board-project";
 const card = {
@@ -63,15 +64,18 @@ for (const available of [true, false])
         });
       return route.fulfill({ json: { configs: [], groups: [] } });
     });
-    const answered = page.waitForResponse(`**${endpoint}/jimeng-canvas`);
     await page.goto("/video-board.html");
-    await answered;
     const panel = page.getByRole("region", { name: "导入即梦画布" });
     if (!available) {
-      await expect(page.getByText("新卡默认设置")).toBeVisible();
-      await expect(panel).toHaveCount(0);
+      const answered = page.waitForResponse(`**${endpoint}/jimeng-canvas`);
+      await page.getByRole("button", { name: "更多", exact: true }).click();
+      await answered;
+      const more = page.getByRole("navigation", { name: "更多功能" });
+      await expect(more).toContainText("声音样本");
+      await expect(more).not.toContainText("即梦画布");
       return;
     }
+    await openMore(page, "即梦画布");
     await expect(
       panel.getByRole("button", { name: "导入即梦画布" })
     ).toBeDisabled();
@@ -156,6 +160,7 @@ test("即梦登录失效时给出授权链接，过期能换新，授权后接�
     return route.fulfill({ json: { configs: [], groups: [] } });
   });
   await page.goto("/video-board.html");
+  await openMore(page, "即梦画布");
   const panel = page.getByRole("region", { name: "导入即梦画布" });
   await panel.getByRole("button", { name: "导入即梦画布" }).click();
   await expect(panel).toContainText("等待即梦授权");
@@ -250,6 +255,7 @@ test("逐段取回，登录失效后从停下的那一段继续", async ({ page 
     return route.fulfill({ json: { configs: [], groups: [] } });
   });
   await page.goto("/video-board.html");
+  await openMore(page, "即梦画布");
   const panel = page.getByRole("region", { name: "导入即梦画布" });
   await panel.getByRole("button", { name: "取回视频" }).click();
   await panel.getByRole("button", { name: "重新授权" }).click();
