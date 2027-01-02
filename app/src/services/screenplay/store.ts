@@ -126,6 +126,7 @@ import type {
 } from "@/lib/screenplay/types";
 
 import type { WritingScriptImport } from "@/lib/screenplay/script-file";
+import { heldRevision } from "./kept-draft";
 import { WritingGenerationError } from "./errors";
 import {
   readWritingDraftResponse,
@@ -958,7 +959,10 @@ export async function snapshotWritingWorkspace(
         newest &&
         newest.number < rev.number &&
         jsonObject(newest.content).rejectedDraft === true;
-      const candidate = skeletonCandidates || superseded ? undefined : newest;
+      const candidate =
+        skeletonCandidates || superseded || heldRevision(newest?.inputManifest)
+          ? undefined
+          : newest;
       const manifest = jsonObject(candidate?.inputManifest ?? null);
       const currentIdeaCandidate =
         a.kind !== "idea" ||
@@ -1172,6 +1176,12 @@ export async function snapshotWritingWorkspace(
     jobs: w.jobs.map(jobSnapshot),
     updatedAt: w.updatedAt.toISOString(),
   };
+  // 以前停在挑稿、改稿已转为历史的作品，不再提示有修改稿待选。
+  if (
+    result.jobs[0]?.stop?.code === "candidate" &&
+    !artifacts.some((a) => a.candidate || a.skeletonCandidates?.length)
+  )
+    delete result.jobs[0].stop;
   const skeleton = artifacts.find((a) => a.kind === "skeleton");
   const priorReview = skeleton?.review;
   const revisionSources = new Map<string, string>();

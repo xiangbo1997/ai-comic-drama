@@ -115,16 +115,34 @@ for (const width of [375, 1440]) {
           rationale: "回收承诺",
           sourceIds: ["s1"],
         },
+        {
+          title: "《分家饭》",
+          premise: "一桌菜没人动",
+          opening: "碗碎了",
+          progression: "母亲离席",
+          rationale: "当面冲突",
+          sourceIds: [],
+        },
       ],
     };
     await finish("首推换班", { ...card, report });
     await expect(page.getByText("首推《换班》")).toBeVisible();
+    // 旧卡片里自带书名号的片名不再叠两层。
+    await expect(page.getByText("方向 2《分家饭》")).toBeVisible();
     await expect(
       page.getByRole("link", { name: "参考报道 · 真实报道" })
     ).toHaveAttribute("href", "https://example.org/a");
     await button("采用方向 1 到故事需求").click();
     await expect(button("正在采用方向 1…")).toBeDisabled();
     await finish("已采用", { ...card, report, selected: 0 });
+    // 采用后只留片名和开写按钮，内容和其他方向收起来。
+    const adopted = page.getByRole("region", { name: "选题搜索 Agent" }).last();
+    await expect(adopted.getByText("已采用《换班》")).toBeVisible();
+    await expect(adopted.getByText("医院照护")).toBeHidden();
+    await expect(adopted.getByText("一桌菜没人动")).toBeHidden();
+    await adopted.getByText("其他 1 个方向").click();
+    await expect(adopted.getByText("一桌菜没人动")).toBeVisible();
+    await adopted.getByText("其他 1 个方向").click();
     await button("按 1 集 · 每集约 180 秒创建写作草稿").click();
     await expect(button("正在创建写作草稿…")).toBeDisabled();
     await finish("已创建写作草稿");

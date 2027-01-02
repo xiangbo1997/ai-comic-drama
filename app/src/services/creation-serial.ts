@@ -4,6 +4,8 @@ import { createLogger } from "@/lib/logger";
 import { SerialBriefZ, type CreationBrief } from "@/lib/creation-agent";
 import { SerialAuditError, serialMeetsTarget } from "@/lib/serial-screenplay";
 import { stableHash } from "@/lib/stable-hash";
+import { swapNames, swapNamesDeep } from "@/lib/screenplay/rejected-names";
+import { unwantedNames } from "./rejected-names";
 import {
   nextSerialStep,
   serialLeaseUntil,
@@ -120,6 +122,42 @@ export async function saveSerialDrafts(
   return workspaceId;
 }
 
+async function tidySerialNames(
+  userId: string,
+  seed: string,
+  source: string,
+  brief: CreationBrief,
+  prior: SerialState,
+  next: SerialState
+): Promise<SerialState> {
+  const fresh = next.drafts.some((d, i) => d.text !== prior.drafts[i]?.text);
+  if (next.plan === prior.plan && !fresh) return next;
+  let own = [source];
+  try {
+    const { history, request } = JSON.parse(source) as {
+      history: Array<{ question: string }>;
+      request: string;
+    };
+    own = [...history.map((t) => t.question), request];
+  } catch {
+    // 来源是原稿时按整份核对。
+  }
+  const { swaps } = await unwantedNames(userId, seed, [
+    ...own,
+    brief.requirements,
+    prior.plan,
+    ...prior.drafts.map((d) => d.text),
+  ]);
+  if (!swaps.length) return next;
+  return {
+    ...next,
+    plan: next.plan === prior.plan ? next.plan : swapNames(next.plan, swaps),
+    drafts: next.drafts.map((d, i) =>
+      d.text === prior.drafts[i]?.text ? d : swapNamesDeep(d, swaps)
+    ),
+  };
+}
+
 export async function runSerialTask(
   id: string,
   claimToken: string,
@@ -201,6 +239,15 @@ export async function runSerialTask(
         if (!current.count) return;
         continue;
       }
+      // 新写的规划和正文里出现作者不要的名字时，保存前换掉。已保存的集不动。
+      next = await tidySerialNames(
+        model.userId,
+        id,
+        source,
+        brief,
+        state,
+        next
+      );
       failures = 0;
       retry = undefined;
       retryIssue = undefined;

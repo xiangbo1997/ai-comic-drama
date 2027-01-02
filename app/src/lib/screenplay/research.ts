@@ -68,16 +68,24 @@ export function hasScreenplayResearchInput({
 }
 
 const field = (max: number) => z.string().trim().min(1).max(max);
+/** 片名自带书名号时去掉最外层，显示时统一再加。 */
+export const plainTitle = (title: string) =>
+  title.trim().replace(/^《+([^《》]+)》+$/u, "$1");
 const DirectionZ = z.object({
-  title: field(100),
-  premise: field(600),
-  opening: field(400),
-  progression: field(600),
-  rationale: field(600),
-  sourceIds: z.array(z.string()).max(12),
+  title: field(100).transform(plainTitle),
+  // 提示里要求更短，这里放宽，不因多写几个字丢掉整份建议。
+  premise: field(2000),
+  opening: field(2000),
+  progression: field(2000),
+  rationale: field(2000),
+  sourceIds: z.array(z.string()).max(50).default([]),
 });
 export const ScreenplayDirectionsZ = z.object({
-  directions: z.array(DirectionZ).min(1).max(3),
+  directions: z
+    .array(DirectionZ)
+    .min(1)
+    .max(10)
+    .transform((items) => items.slice(0, 3)),
 });
 export type ScreenplayDirection = z.infer<typeof DirectionZ>;
 export const ScreenplayEvidenceZ = z.object({
@@ -126,7 +134,7 @@ export type ScreenplayResearchTask =
 
 export function screenplayDirectionBrief(direction: ScreenplayDirection) {
   return [
-    `采用的原创方向《${direction.title}》`,
+    `采用的原创方向《${plainTitle(direction.title)}》`,
     `故事设定：${direction.premise}`,
     `开场钩子：${direction.opening}`,
     `推进与兑现：${direction.progression}`,
