@@ -124,3 +124,12 @@ it("同时要求选题和采用时先澄清，不进行两项操作", () => {
     )
   ).toMatchObject({ intent: "clarify" });
 });
+
+it("各类短剧的题材词能进公开搜索", async () => {
+  const { publicTopicTerms } = await import("@/services/creation-research");
+  expect(publicTopicTerms("写个规则怪谈短剧，男主叫林昭")).toEqual([
+    "规则怪谈",
+    "短剧",
+  ]);
+  expect(audienceSearchQuery("抖音萌宝短剧")).toContain("抖音 萌宝");
+});
