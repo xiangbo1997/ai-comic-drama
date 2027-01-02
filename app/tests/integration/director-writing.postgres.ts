@@ -37,7 +37,11 @@ import {
   preflightWritingGeneration,
   readWritingReviewResponse,
 } from "@/services/screenplay/generation";
-import { directorStructureEvidence } from "@/services/screenplay/quality-review";
+import { previousPictureCheck } from "@/lib/screenplay/readthrough";
+import {
+  directorStructureEvidence,
+  recordReadthrough,
+} from "@/services/screenplay/quality-review";
 import {
   pausedWritingRepair,
   writingContinuation,
@@ -5445,7 +5449,15 @@ it("同次构思给两份不同方案，选第二份只存决定，不调用模�
   ).rejects.toThrow();
 });
 
-it.each(["单集", "全剧"])(
+const episodeCases = [
+  "单集",
+  "全剧",
+  "复核画面通过",
+  "复核画面有问题",
+  "复核画面无效",
+  "复核画面未知",
+];
+it.each(episodeCases)(
   "已审的上游节拍保留锁，导演按当前审核续写%s",
   async (mode) => {
     const { userId, thread, state, read, send, card } = await showBrief(2);
@@ -5463,7 +5475,7 @@ it.each(["单集", "全剧"])(
     });
     const job = (await claimWritingJob(userId))!;
     const quote = "妹妹转动发条";
-    const needs = mode === "单集";
+    const needs = mode !== "全剧";
     await commitWritingResult(job.id, job.leaseToken!, job.fence, {
       text: first.text,
       content: first.content,
@@ -5536,6 +5548,194 @@ it.each(["单集", "全剧"])(
       action: "outline",
       unitKey: "episode-2",
     });
+    if (mode.startsWith("复核画面")) {
+      await drain(userId, state, undefined, false, "beforeScript");
+      const write = (await claimWritingJob(userId))!;
+      const text =
+        "2-1 内 日 钟表店\n△姐姐展开纸条，上面写着“表已修好”。妹妹取走旧表。\n妹妹：还给我。";
+      await commitWritingResult(write.id, write.leaseToken!, write.fence, {
+        text,
+        content: { title: "归还旧表", text },
+      });
+      const draft = await state();
+      const target = draft.artifacts.find(
+        (a) => a.kind === "script" && a.unitKey === "episode-2"
+      )!;
+      const check = (await claimWritingJob(userId))!;
+      // 模拟已用完两轮自动修订的旧稿，只有这次画面复核由当前代码执行。
+      const stored = await prisma.writingRevision.findUniqueOrThrow({
+        where: { id: target.revisionId },
+      });
+      await prisma.writingRevision.update({
+        where: { id: stored.id },
+        data: {
+          inputManifest: {
+            ...(stored.inputManifest as Prisma.JsonObject),
+            automaticRevisionDepth: 2,
+          },
+        },
+      });
+      const old = previousPictureCheck(text, draft.settings.writingAgentId);
+      const hash = stableHash({
+        revisionId: target.revisionId,
+        dependenciesHash: check.dependenciesHash,
+        ...old,
+      });
+      const attempt = await prisma.writingAttempt.create({
+        data: {
+          jobId: check.id,
+          number: 1,
+          status: "RESPONSE_SAVED",
+          fence: check.fence,
+          model: "test",
+          configId: "test",
+          inputHash: "wrong",
+        },
+      });
+      const report = recordReadthrough(
+        {
+          status: "pass",
+          summary: "主审核通过",
+          dimensions: STORY_DOCTOR_DIMENSIONS.map(([key, label]) => ({
+            key,
+            label,
+            status: "PASS",
+            score: 9,
+            reason: "有原句",
+            evidence: ["姐姐展开纸条"],
+          })),
+          issues: [],
+          contentHash: target.contentHash,
+          dependenciesHash: check.dependenciesHash,
+          model: "test",
+          createdAt: new Date().toISOString(),
+          readManifest: [
+            { id: target.revisionId, hash: target.contentHash, scope: "full" },
+          ],
+          quality: {
+            protocol: 2,
+            revisionId: target.revisionId,
+            version: target.revisionNumber!,
+            coveredEpisodes: [2],
+            chains: [],
+            counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+            keyIssueIds: [],
+            repairOrder: [],
+            nextStage: "ready",
+          },
+        },
+        target,
+        old,
+        JSON.stringify({
+          conflict: "旧表",
+          answer: "纸条没写完",
+          quote: "姐姐展开纸条",
+          fix: "交代纸条内容",
+        })
+      );
+      report.summary += "\n只听声音 · 还表\n妹妹要回表。";
+      await commitWritingResult(check.id, check.leaseToken!, check.fence, {
+        text,
+        content: target.content,
+        review: report,
+      });
+      expect((await state()).pictureRecheck).toBeUndefined();
+      await prisma.writingAttempt.update({
+        where: { id: attempt.id },
+        data: { inputHash: hash },
+      });
+      const pending = await state();
+      expect(pending.activeJob).toBeNull();
+      const notice = (await read()).writingNotice!;
+      const req = notice.options?.[0].request;
+      expect(req, notice.title).toMatchObject({
+        action: "recheck_pictures",
+        episode: 2,
+        revisionId: target.revisionId,
+        jobId: check.id,
+      });
+      expect(notice.saved?.href).toContain("unit=episode-2");
+      expect(notice.options?.map((o) => o.label).join("")).not.toContain(
+        "第 1 集"
+      );
+      const run = await readCreationRun(userId, thread);
+      if (!run) throw new Error("缺少本次创作会话");
+      expect(
+        await writingContinuation(userId, run, pending, { thread })
+      ).toBeUndefined();
+      const op = {
+        runId: thread,
+        operation: { name: "continue_writing" as const },
+        baseVersion: await observationVersion(userId, run),
+      };
+      await expect(
+        callDirectorTool(userId, op, {
+          executionGoal: true,
+          episodeRequest: { ...req!, episode: 1 },
+        })
+      ).rejects.toThrow("范围");
+      await send({
+        message: writingRequestMessages.recheck_pictures,
+        writingRequest: req,
+      });
+      expect((await read()).writingNotice?.title).toBe("正在核对第 2 集画面");
+      const pass = mode === "复核画面通过",
+        unknown = mode === "复核画面未知",
+        invalid = mode === "复核画面无效" || unknown;
+      classify.mockClear();
+      if (unknown) classify.mockRejectedValueOnce(new Error("model offline"));
+      else
+        classify.mockResolvedValueOnce(
+          JSON.stringify({
+            conflict: "旧表",
+            answer: "妹妹取回表",
+            quote: invalid ? "无关原句" : "表已修好",
+            fix: pass ? "" : "补动作",
+          })
+        );
+      expect(await runOneWritingJob(userId)).toBe(true);
+      const saved = await state();
+      expect(classify, saved.error ?? "").toHaveBeenCalledTimes(1);
+      expect(classify.mock.calls[0][0][1].content).toContain(
+        "“表已修好”。妹妹取走旧表。"
+      );
+      expect(classify.mock.calls[0][1].purpose).toBe("readthrough_pictures");
+      expect(saved.activeJob).toBeNull();
+      expect(saved.budgetUsed).toBe(pending.budgetUsed + 1);
+      expect(saved.runScope).toEqual(pending.runScope);
+      expect(saved.pictureRecheck).toBeUndefined();
+      expect(saved.status, saved.error ?? "").toBe(
+        unknown ? "unknown" : pass ? "scope_completed" : "needs_review"
+      );
+      if (unknown) {
+        const blocked = (await read()).writingNotice!;
+        expect(blocked.title).toContain("画面复核");
+        expect(blocked.request?.action).toBe("stop_unknown");
+      }
+      expect(saved.artifacts.find((a) => a.id === beat.id)?.locked).toBe(true);
+      const prior = pending.artifacts.find((a) => a.id === first.id)!;
+      expect(saved.artifacts.find((a) => a.id === first.id)?.review?.id).toBe(
+        prior.review?.id
+      );
+      const script = saved.artifacts.find((a) => a.id === target.id)!;
+      expect(script.revisionId).toBe(target.revisionId);
+      expect(script.text).toBe(text);
+      expect(script.review?.summary).toContain("只听声音 · 还表");
+      expect(script.review?.quality?.counts.P1).toBe(pass ? 0 : 1);
+      expect(script.review?.summary.includes("纸条没写完")).toBe(invalid);
+      expect(
+        await prisma.writingReview.count({
+          where: { revisionId: target.revisionId },
+        })
+      ).toBe(invalid ? 1 : 2);
+      await expect(
+        callDirectorTool(userId, op, {
+          executionGoal: true,
+          episodeRequest: req,
+        })
+      ).rejects.toThrow();
+      return;
+    }
     const steps = await drain(userId, state);
     expect(steps).toContain("script:script");
     const after = await state();

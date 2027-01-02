@@ -197,7 +197,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v35";
+export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v36";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {

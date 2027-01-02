@@ -12,6 +12,7 @@ import {
 import { writingAutoFix } from "@/lib/stage-stop";
 import {
   authorAccepted,
+  scopedWritingUnit,
   scriptAcceptedSince,
   scriptsAccepted,
   withWritingOptions,
@@ -5061,7 +5062,8 @@ async function runTurn(id: string) {
         input.writingRequest.action === "confirm_brief"
           ? "start_writing"
           : input.writingRequest.action === "resume" ||
-              input.writingRequest.action === "write_episode"
+              input.writingRequest.action === "write_episode" ||
+              input.writingRequest.action === "recheck_pictures"
             ? "continue_writing"
             : input.writingRequest.action === "retry_script" ||
                 input.writingRequest.action === "optimize_script"
@@ -5143,7 +5145,8 @@ async function runTurn(id: string) {
               history[0],
               current
             ),
-            ...(input.writingRequest.action === "write_episode" && {
+            ...((input.writingRequest.action === "write_episode" ||
+              input.writingRequest.action === "recheck_pictures") && {
               episodeRequest: input.writingRequest,
             }),
             scriptRecovery: input.writingRequest.scriptRecovery,
@@ -7196,7 +7199,9 @@ async function pendingWritingCall(
     jobId: job.id,
   };
   return {
-    title: writingOperation(job) + " · 结果待核对",
+    title:
+      (job.pictureRecheck ? "画面复核" : writingOperation(job)) +
+      " · 结果待核对",
     text:
       "创作 Agent 已核对，未收到完整回执。文字预算已用或预占 " +
       draft.budgetUsed +
@@ -7208,8 +7213,13 @@ async function pendingWritingCall(
       submittedAt: attempt.submissionIntentAt.toISOString(),
       budgetUnits: attempt.budgetUnits,
     },
-    request: { ...binding, action: "allow_retry" },
-    stop: { ...binding, action: "stop_unknown" },
+    request: {
+      ...binding,
+      action: job.pictureRecheck ? "stop_unknown" : "allow_retry",
+    },
+    stop: job.pictureRecheck
+      ? undefined
+      : { ...binding, action: "stop_unknown" },
   };
 }
 
@@ -7419,6 +7429,14 @@ async function canvasWritingNotice(
       };
   }
   if (active) {
+    const unit = scopedWritingUnit(draft);
+    if (active.pictureRecheck && unit)
+      return {
+        stage: "script",
+        title: "正在核对第 " + unit.order + " 集画面",
+        text: "只核对画面，保留正文、主审核和声音审读。可以关闭页面，进度会保留。",
+        running: true,
+      };
     return {
       stage: writingStage(
         active.artifactKind,
@@ -7529,6 +7547,41 @@ async function canvasWritingNotice(
         },
       ],
     };
+  }
+  const scoped = scopedWritingUnit(draft);
+  if (scoped) {
+    const script = artifacts.find(
+      (a) => a.unitKey === scoped.key && a.kind === "script" && a.revisionId
+    );
+    const check = draft.pictureRecheck;
+    const latest = jobs[0];
+    const failed =
+      latest?.unitKey === scoped.key &&
+      ["FAILED_CONTENT", "FAILED", "CONFLICT"].includes(latest.status);
+    const subject = "第 " + scoped.order + " 集";
+    if (script || failed)
+      return {
+        stage: "script",
+        title:
+          subject +
+          (check
+            ? "正文画面待复核"
+            : failed && latest.pictureRecheck
+              ? "画面复核未完成"
+              : script
+                ? "正文待核对"
+                : "写作待核对"),
+        text: check
+          ? "上次画面审读漏掉了引号中的文字或后续动作。可以用完整画面重新核对，不改稿，也不影响其他集。"
+          : failed
+            ? draft.error || latest.error || "请打开本集核对后重试。"
+            : script?.locked || script?.confirmed
+              ? "本集正文已锁定或确认。请打开本集核对，已保留人工选择。"
+              : latest?.pictureRecheck
+                ? "画面复核仍有意见，请查看本集审核后决定是否修改。正文和其他集保持不变。"
+                : "请打开本集查看审核意见，再决定是否修订。其他集的稿件和审核已保留。",
+        issues: noticeIssues(script?.review?.issues ?? [], []),
+      };
   }
   if (locked || draft.runScope)
     return {
@@ -8526,11 +8579,14 @@ export function savedWriting(
   const { saved, total } = scriptStatus(draft);
   const href = (stage: string) =>
     `/screenplays/${encodeURIComponent(draft.id)}?stage=${stage}`;
+  const unit = scopedWritingUnit(draft);
   if (saved)
     return {
       text: `已写好 ${saved}/${total} 集正文`,
       link: "看正文",
-      href: href("script"),
+      href: href(
+        unit ? "script&unit=" + encodeURIComponent(unit.key) : "script"
+      ),
     };
   const kinds = (["skeleton", "plan", "outline", "beats"] as const).filter(
     (kind) =>
@@ -8564,7 +8620,7 @@ function describeWritingNotice(
           process.env.SCREENPLAY_WRITING_ENABLED === "true"
         );
   const current =
-    notice.running || scriptAcceptedSince(draft)
+    notice.running || draft.pictureRecheck || scriptAcceptedSince(draft)
       ? undefined
       : currentWritingStop(draft);
   const next =
@@ -8716,6 +8772,7 @@ export async function writingContinuation(
       (o) =>
         o.request &&
         o.request.action !== "write_episode" &&
+        o.request.action !== "recheck_pictures" &&
         o.request.action !== "use_script"
     )?.request;
   if (!request || notice?.call) return;

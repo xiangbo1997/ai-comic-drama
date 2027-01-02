@@ -546,3 +546,26 @@ describe("分集锁与续写范围", () => {
     expect(writingFix(d)).toBeUndefined();
   });
 });
+
+it("局部委托只允许采用范围内的当前正文，范围变化后不退回第一集", () => {
+  const d = draft(vague());
+  d.settings.specification = {
+    ...d.settings.specification,
+    medium: "short_drama",
+    episodeCount: 2,
+  } as typeof d.settings.specification;
+  d.units.push({ ...d.units[0], key: "ending", order: 2 });
+  d.artifacts.push(
+    artifact("outline", "ending"),
+    artifact("beats", "ending"),
+    artifact("script", "ending", "needs_review", [fixIssue])
+  );
+  d.runScope = { planRevisionId: "plan-global", unitKeys: ["ending"] };
+  expect(acceptableScript(d)?.unitKey).toBe("ending");
+  expect(
+    options(d).options?.find((o) => o.request?.action === "use_script")?.request
+  ).toMatchObject({ episode: 2, revisionId: "script-ending" });
+  d.runScope.planRevisionId = "old";
+  expect(acceptableScript(d)).toBeUndefined();
+  expect(options(d).options?.some((o) => !!o.request)).toBe(false);
+});

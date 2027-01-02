@@ -51,3 +51,37 @@ it("口播独立计算动作和实际停顿，不把计划停顿重复计入", (
   ).notes;
   expect(notes.join("")).toContain("超时");
 });
+
+it.each([
+  "△公告占满屏幕：“明天停诊”。她指着屏上的“停诊”两字，把号牌收回口袋。",
+  "△旧申请单在桌上摊开，姓名栏下方露出「张晓」两个字。",
+  '△他把门牌翻到"休息"一面，拉上卷帘门。',
+  "画面：摊开字条，纸上写着『月底结清』。她收回了钥匙。",
+  "△屏幕显示：“妈妈说：明天来。”她按灭手机。",
+  "△画面切到新闻频道：“今晚大雨”。",
+])("画面逐字保留道具文字及后续动作，默剧也保留 %s", (line) => {
+  const body = "1-1 内 日 店铺\n" + line;
+  for (const silent of [false, true]) {
+    const tracks = readthrough(body, 90, silent);
+    expect(tracks.pictures).toContain(line);
+    expect(tracks.sound).toBe("");
+    expect(tracks.count).toBe(0);
+  }
+});
+it("混排行保留屏显和后续动作，隔离引号中的对白", () => {
+  const body =
+    '1-1 内 日 店铺\n△屏幕显示“请取号”。她低声说：“不要走。”随后收起手机。\n△他喊道：「站住！」\n△她问"还要等吗？"';
+  const [pictures, sound] = readthroughChecks(body, false);
+  expect(pictures.material).toContain("屏幕显示“请取号”。");
+  expect(pictures.material).toContain("随后收起手机。");
+  expect(pictures.material).not.toMatch(/不要走|站住|还要等吗/);
+  expect(sound.material).not.toMatch(/请取号|收起手机/);
+});
+
+it("发声提示和省略了说话动词的冒号对白都不混进画面", () => {
+  const line =
+    "1-1 内 日 车站\n△她喊了一声“等等！”手里的包掉在地上。\n△他转向司机：“能停下吗？”\n△她说：别动。";
+  const { pictures } = readthrough(line, 90);
+  expect(pictures).toContain("手里的包掉在地上。");
+  expect(pictures).not.toMatch(/等等|能停下吗|别动/u);
+});

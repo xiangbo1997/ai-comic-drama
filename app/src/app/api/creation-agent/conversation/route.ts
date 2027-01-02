@@ -52,6 +52,7 @@ const MessageZ = z
           "adopt",
           "resume",
           "write_episode",
+          "recheck_pictures",
           "retry_script",
           "reuse_script",
           "recover_review",

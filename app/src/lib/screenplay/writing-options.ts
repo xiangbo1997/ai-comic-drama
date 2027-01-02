@@ -19,6 +19,7 @@ import {
   writingReviewMatchesArtifact,
   writingRevisionIssues,
   writingUpstreamReady,
+  writingScopeMatchesPlan,
 } from "./contracts";
 import { repeatedStops } from "./stop-reason";
 import type {
@@ -70,6 +71,14 @@ function blockedArtifact(draft: WritingSnapshot) {
   const open = (a?: WritingArtifactSnapshot) =>
     a && !currentReview(a) && !writingUpstreamReady(a) ? a : undefined;
   const plan = find("plan", "global");
+  const scope = draft.runScope;
+  if (
+    scope &&
+    (!Array.isArray(scope.unitKeys) ||
+      !writingScopeMatchesPlan(draft, scope) ||
+      !writingUpstreamReady(plan))
+  )
+    return;
   const kinds = finishedDirectorScripts(draft)
     ? ["script"]
     : ["outline", "beats", "script"];
@@ -79,7 +88,8 @@ function blockedArtifact(draft: WritingSnapshot) {
   return (
     (skeleton && !settled && !currentReview(skeleton) ? skeleton : undefined) ??
     open(plan) ??
-    [...draft.units]
+    draft.units
+      .filter((u) => !scope || scope.unitKeys.includes(u.key))
       .sort((a, b) => a.order - b.order)
       .flatMap((unit) => kinds.map((kind) => open(find(kind, unit.key))))
       .find(Boolean)
@@ -218,6 +228,7 @@ function localCrossEpisodeFix(
 
 /** 作者点“自动修好并继续”时改哪一稿、按哪些意见改。页面和提交共用同一判断。 */
 export function writingFix(draft: WritingSnapshot): WritingFix | undefined {
+  if (draft.runScope) return;
   const final = draft.finalReview;
   if (final && final.status !== "pass" && finalReviewMatchesScripts(draft)) {
     if (final.issues.some(blockingCrossEpisodeIssue)) return;
@@ -262,6 +273,12 @@ export function readthroughLimit(target?: WritingArtifactSnapshot) {
   );
 }
 
+export function scopedWritingUnit(draft: WritingSnapshot) {
+  const scope = draft.runScope;
+  if (scope?.unitKeys?.length === 1 && writingScopeMatchesPlan(draft, scope))
+    return draft.units.find((u) => u.key === scope.unitKeys[0]);
+}
+
 /** 正文已保存、是当前版本，只差审核没通过。作者可以决定直接采用。 */
 export function acceptableScript(draft: WritingSnapshot) {
   if (
@@ -277,7 +294,12 @@ export function acceptableScript(draft: WritingSnapshot) {
     !target.locked &&
     !target.confirmed &&
     target.projectionStatus === "current" &&
-    !choiceCandidate(target)
+    !choiceCandidate(target) &&
+    (!draft.runScope ||
+      (writingReviewMatchesArtifact(target) &&
+        !target.evidencePending &&
+        target.review?.status !== "unknown" &&
+        !target.review?.readthroughPending?.length))
     ? target
     : undefined;
 }
@@ -364,6 +386,7 @@ export function withWritingOptions(
         ],
       }
     : basic;
+  if (draft.runScope) return next;
   const times = repeatedStops(draft);
   const { request } = next;
   if (next.running || next.call || times < 3 || draft.directorDraftRepair)
@@ -466,6 +489,54 @@ function writingOptions(
     return done(
       link("打开剧本查看", "剧本撰写暂不可用，已保存的稿件可以查看。", "script")
     );
+  const scoped = scopedWritingUnit(draft);
+  if (scoped && !notice.call && !notice.selection) {
+    const check = draft.pictureRecheck;
+    const saved = draft.artifacts.find(
+      (a) => a.unitKey === scoped.key && a.kind === "script" && a.revisionId
+    );
+    const open = link(
+      saved
+        ? "查看第 " + scoped.order + " 集正文和审核"
+        : "核对第 " + scoped.order + " 集稿件",
+      "保留其他集的稿件和审核，只在本集核对。",
+      "script&unit=" + encodeURIComponent(scoped.key)
+    );
+    if (
+      check &&
+      script &&
+      check.unitKey === script.unitKey &&
+      check.revisionId === script.revisionId &&
+      check.reviewId === script.review?.id
+    ) {
+      const option: AgentWritingOption =
+        draft.budgetUsed >= draft.budgetLimit
+          ? link(
+              "去调整文字额度",
+              "复核本集画面需要 1 次文字调用，当前额度已用完。",
+              "script&unit=" + encodeURIComponent(scoped.key)
+            )
+          : !draft.settings.configId || !draft.settings.modelId
+            ? {
+                label: "选择文字模型",
+                hint: "选择后回到本集核对画面。",
+                href: "/settings/ai-models",
+              }
+            : {
+                label: "重新核对第 " + check.episode + " 集画面",
+                hint: "只用 1 次文字调用，保留正文、主审核和声音审读。",
+                request: request({
+                  action: "recheck_pictures",
+                  episode: check.episode,
+                  jobId: check.jobId,
+                  revisionId: check.revisionId,
+                  reviewId: check.reviewId,
+                }),
+              };
+      return { ...notice, options: [option, open, ...accept] };
+    }
+    return done(open);
+  }
   if (held || draft.runScope)
     return done(
       link(

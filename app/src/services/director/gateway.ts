@@ -336,6 +336,43 @@ async function writeDirectorTool(
   // 仅显式点击当前版本的单集按钮才能限定范围。口语、偏好或后台恢复不能代点。
   if (options.episodeRequest) {
     const req = options.episodeRequest;
+    if (req.action === "recheck_pictures") {
+      const check = draft.pictureRecheck;
+      if (
+        name !== "continue_writing" ||
+        !options.executionGoal ||
+        options.auto ||
+        process.env.SCREENPLAY_WRITING_ENABLED !== "true" ||
+        !check ||
+        !draft.runScope ||
+        req.runId !== runId ||
+        req.workspaceId !== workspaceId ||
+        req.version !== draft.version ||
+        req.jobId !== check.jobId ||
+        req.episode !== check.episode ||
+        req.revisionId !== check.revisionId ||
+        req.reviewId !== check.reviewId
+      )
+        return conflict("本集画面复核的范围或审核已变化，请刷新后重新核对。");
+      const saved = await enqueueWritingJob(db, userId, workspaceId, {
+        action: "review",
+        artifactKind: "script",
+        unitKey: check.unitKey,
+        scope: draft.runScope,
+        auto: true,
+        directorContinuation: true,
+        preserveScript: true,
+        pictureRecheck: check,
+        expectedVersion: draft.version,
+        idempotencyKey: "director-pictures:" + check.jobId,
+      });
+      return {
+        ...base,
+        version: saved.version,
+        status: "queued",
+        taskId: saved.activeJob!.id,
+      };
+    }
     const single = nextEpisodeWriting(draft);
     if (
       name !== "continue_writing" ||

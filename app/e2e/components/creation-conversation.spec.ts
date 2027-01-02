@@ -4160,106 +4160,145 @@ for (const width of [375, 1440])
   );
 
 for (const width of [375, 1440])
-  test(
-    width + "px 只写第 2 集保留前集审读，提交和刷新都不扩大范围",
-    async ({ page }) => {
-      await page.setViewportSize({ width, height: 812 });
-      const request = {
-        action: "write_episode" as const,
-        runId: "run",
-        workspaceId: "ws",
-        version: 12,
-        revisionId: "plan",
-        episode: 2,
-      };
-      const data: CreationConversation = {
-        nodes: [],
-        projects: [],
-        run: null,
-        turns: [
-          {
-            status: "ready",
-            message: "写到哪了",
-            id: "turn",
-            receipt: { text: "第一集还需要核对。" },
-          },
-        ],
-        writingNotice: {
-          title: "第 1 集正文审读待修订",
-          text: "画面或声音单独审读时有歧义。",
-          request: {
-            action: "resume",
-            runId: "run",
-            workspaceId: "ws",
-            version: 12,
-          },
-          options: [
+  for (const pictures of [false, true])
+    test(
+      width +
+        (pictures
+          ? "px 复核画面保留本集正文，刷新不重复提交"
+          : "px 只写第 2 集保留前集审读，提交和刷新都不扩大范围"),
+      async ({ page }) => {
+        await page.setViewportSize({ width, height: 812 });
+        const label = pictures ? "重新核对第 2 集画面" : "只写第 2 集";
+        const running = pictures ? "正在核对第 2 集画面" : "正在写第 2 集";
+        const request = {
+          action: pictures
+            ? ("recheck_pictures" as const)
+            : ("write_episode" as const),
+          runId: "run",
+          workspaceId: "ws",
+          version: 12,
+          revisionId: pictures ? "script2" : "plan",
+          ...(pictures && { reviewId: "report2", jobId: "check2" }),
+          episode: 2,
+        };
+        const data: CreationConversation = {
+          nodes: [],
+          projects: [],
+          run: null,
+          turns: [
             {
-              label: "只写第 2 集",
-              hint: "保留前集正文、锁定和待核对意见。只在现有文字额度内写这一集并审核，不做全剧终审。",
-              request,
+              status: "ready",
+              message: "写到哪了",
+              id: "turn",
+              receipt: { text: "第一集还需要核对。" },
             },
           ],
-        },
-      };
-      const posts: unknown[] = [];
-      let finish!: () => void;
-      const wait = new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      await page.route(
-        "**/api/creation-agent/conversation**",
-        async (route) => {
-          if (route.request().method() !== "POST")
-            return route.fulfill({ json: data });
-          const input = route.request().postDataJSON();
-          posts.push(input.writingRequest);
-          await wait;
-          data.turns.push({
-            id: input.requestId,
-            status: "ready",
-            message: input.message,
-            receipt: { text: "已提交本集写作。" },
-          });
-          data.writingNotice = {
-            title: "正在写第 2 集",
-            text: "正在写本集分集大纲。",
-            running: true,
-          };
-          return route.fulfill({ status: 202, json: { id: input.requestId } });
-        }
-      );
-      await page.goto("/creation-conversation.html");
-      const panel = page.getByRole("region", { name: "剧本进度与选择" });
-      const single = panel.getByRole("button", { name: "只写第 2 集" });
-      await expect(panel).toContainText("保留前集正文");
-      await single.click();
-      await expect(
-        panel.getByRole("button", { name: "正在提交本集写作…" })
-      ).toBeDisabled();
-      finish();
-      await expect(panel).toContainText("正在写第 2 集");
-      await page.reload();
-      await expect(panel).toContainText("正在写第 2 集");
-      await expect(single).toHaveCount(0);
-      data.writingNotice = {
-        title: "第 2 集正文已写完并审核",
-        stage: "script",
-        text: "已保留其他集的稿件和审核意见。全剧终审尚未完成。",
-        options: [
-          {
-            label: "查看本次写好的正文",
-            hint: "可在分集写作中核对各集稿件和审核。",
-            href: "/screenplays/ws?stage=script&unit=e2",
+          writingNotice: {
+            title: pictures ? "第 2 集正文画面待复核" : "第 1 集正文审读待修订",
+            text: "画面或声音单独审读时有歧义。",
+            request: pictures
+              ? undefined
+              : {
+                  action: "resume",
+                  runId: "run",
+                  workspaceId: "ws",
+                  version: 12,
+                },
+            options: [
+              {
+                label,
+                hint: pictures
+                  ? "只用 1 次文字调用，保留正文、主审核和声音审读。"
+                  : "保留前集正文、锁定和待核对意见。只在现有文字额度内写这一集并审核，不做全剧终审。",
+                request,
+              },
+            ],
           },
-        ],
-      };
-      await page.reload();
-      await expect(panel).toContainText("全剧终审尚未完成");
-      await expect(
-        panel.getByRole("link", { name: "查看本次写好的正文" })
-      ).toHaveAttribute("href", "/screenplays/ws?stage=script&unit=e2");
-      await expect(single).toHaveCount(0);
-      expect(posts).toEqual([request]);
-    }
-  );
+        };
+        const posts: unknown[] = [];
+        let finish!: () => void;
+        const wait = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        await page.route(
+          "**/api/creation-agent/conversation**",
+          async (route) => {
+            if (route.request().method() !== "POST")
+              return route.fulfill({ json: data });
+            const input = route.request().postDataJSON();
+            posts.push(input.writingRequest);
+            await wait;
+            data.turns.push({
+              id: input.requestId,
+              status: "ready",
+              message: input.message,
+              receipt: { text: "已提交本集写作。" },
+            });
+            data.writingNotice = {
+              title: running,
+              text: pictures ? "正在复核画面。" : "正在写本集分集大纲。",
+              running: true,
+            };
+            return route.fulfill({
+              status: 202,
+              json: { id: input.requestId },
+            });
+          }
+        );
+        await page.goto("/creation-conversation.html");
+        const panel = page.getByRole("region", { name: "剧本进度与选择" });
+        const single = panel.getByRole("button", { name: label });
+        await expect(panel).toContainText(
+          pictures ? "只用 1 次文字调用" : "保留前集正文"
+        );
+        await single.click();
+        await expect(
+          panel.getByRole("button", {
+            name: pictures ? "正在提交画面复核…" : "正在提交本集写作…",
+          })
+        ).toBeDisabled();
+        finish();
+        await expect(panel).toContainText(running);
+        await page.reload();
+        await expect(panel).toContainText(running);
+        await expect(single).toHaveCount(0);
+        data.writingNotice = {
+          title: "第 2 集正文已写完并审核",
+          stage: "script",
+          text: "已保留其他集的稿件和审核意见。全剧终审尚未完成。",
+          options: [
+            {
+              label: "查看本次写好的正文",
+              hint: "可在分集写作中核对各集稿件和审核。",
+              href: "/screenplays/ws?stage=script&unit=e2",
+            },
+          ],
+        };
+        await page.reload();
+        await expect(panel).toContainText("全剧终审尚未完成");
+        await expect(
+          panel.getByRole("link", { name: "查看本次写好的正文" })
+        ).toHaveAttribute("href", "/screenplays/ws?stage=script&unit=e2");
+        await expect(single).toHaveCount(0);
+        if (pictures) {
+          data.writingNotice = {
+            title: "第 2 集画面复核未完成",
+            text: "已保留正文和原审核，请打开本集核对。",
+            options: [
+              {
+                label: "查看第 2 集正文和审核",
+                hint: "其他集保持不变。",
+                href: "/screenplays/ws?stage=script&unit=e2",
+              },
+            ],
+          };
+          await page.reload();
+          await expect(panel).toContainText("已保留正文和原审核");
+          await expect(
+            panel.getByRole("link", { name: "查看第 2 集正文和审核" })
+          ).toHaveAttribute("href", "/screenplays/ws?stage=script&unit=e2");
+          await expect(single).toHaveCount(0);
+        }
+        expect(posts).toEqual([request]);
+      }
+    );

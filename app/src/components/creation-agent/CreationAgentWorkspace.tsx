@@ -3187,7 +3187,9 @@ function WritingNoticeCard({
             {notice.call.model} · 本次占用 {notice.call.budgetUnits} 次
           </p>
           <p className="text-amber-200">
-            通道是否扣费尚未确认，重试可能重复计费。点“允许重试并接着写”会马上重新调用一次。
+            {action?.action === "stop_unknown"
+              ? "通道是否扣费尚未确认，请先核对用量。结束本次复核会保留原稿和审核，不重复调用。"
+              : "通道是否扣费尚未确认，重试可能重复计费。点“允许重试并接着写”会马上重新调用一次。"}
           </p>
         </div>
       )}
@@ -3829,6 +3831,7 @@ const writingActionLabel: Record<keyof typeof writingRequestMessages, string> =
     repair: "修订并检查",
     recheck: "重新检查",
     adopt: "采用新版并继续写",
+    recheck_pictures: "复核本集画面",
     write_episode: "只写指定集",
     resume: "继续写",
     fix: "自动修好并继续",

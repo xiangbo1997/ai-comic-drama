@@ -40,12 +40,77 @@ export function dialogueCapacity(
   };
 }
 
+// 只在引号外识别发声提示，避免把屏幕中的「他说：」当成演员对白。
+// 每个片段必须是原稿中的连续文字，不能把隔着对白的两个动作拼成一句。
+function visualFragments(line: string) {
+  const parts: string[] = [];
+  const speech =
+    /(?:说|喊|问|答|叫|念|读|吼|嚷|低语|嘀咕|开口|耳语|回应|旁白|画外音|台词|对白)(?:道|出|着|了?一[句声])?\s*[：:]\s*/u;
+  const quotes = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|[“「『"]/gu;
+  let start = 0,
+    cursor = 0;
+  for (const match of line.matchAll(quotes)) {
+    const prefix = line.slice(cursor, match.index);
+    const cue = speech.exec(prefix);
+    if (cue && prefix.slice(cue.index + cue[0].length).trim()) {
+      parts.push(line.slice(start, cursor + cue.index));
+      return parts;
+    }
+    const spoken =
+      cue ||
+      /(?:说|喊|问|答|叫|念|读|声道|笑道|低语|嘀咕|开口|耳语|吼|嚷|回应|补了句|来了一句)(?:道|出|着|了?一[句声])?\s*[，,：:]?\s*$/u.test(
+        prefix
+      ) ||
+      // 动作后直接冒号引出人声时，除非有画面或书写依据，否则不带入台词。
+      (/[：:]\s*$/u.test(prefix) &&
+        !/(?:屏|字|纸|牌|单|签|栏|消息|信息|通知|提示|标题|内容|写|印|刻|显|露出|特写|画面|镜头)[^。！？；]*$/u.test(
+          prefix
+        ));
+    const end = match.index + match[0].length;
+    if (spoken || match[0].length === 1) {
+      parts.push(line.slice(start, cue ? cursor + cue.index : match.index));
+      if (match[0].length === 1) return parts;
+      start = end;
+    }
+    cursor = end;
+  }
+  const rest = speech.exec(line.slice(cursor));
+  parts.push(line.slice(start, rest ? cursor + rest.index : undefined));
+  return parts;
+}
+
+// 只用于比对历史调用的输入摘要，不作为新审读的材料。
+export function previousPictureCheck(
+  text: string,
+  writingAgentId?: string
+): ReadthroughCheck {
+  const material = tracksFor(text, 0, true, 0, (line) =>
+    line.split(/[“「『"]|(?:说道?|喊道?|问道?|答道?)[：:]/u, 1)
+  ).pictures;
+  const questions = getWritingAgentProfile(writingAgentId)?.readthrough;
+  return {
+    channel: "pictures",
+    material,
+    ...(questions && { question: questions.pictures }),
+  };
+}
+
 // 两份材料按原文拆分，镜头、人物表与制作备注均不计入口播。
 export function readthrough(
   text: string,
   seconds: number,
   silent = false,
   actionOnlySeconds = 0
+) {
+  return tracksFor(text, seconds, silent, actionOnlySeconds, visualFragments);
+}
+
+function tracksFor(
+  text: string,
+  seconds: number,
+  silent: boolean,
+  actionOnlySeconds: number,
+  extract: (line: string) => string[]
 ) {
   const pictures: string[] = [],
     sound: string[] = [],
@@ -72,11 +137,11 @@ export function readthrough(
         continue;
       }
       if (/^(?:[△▲]|(?:动作|画面)[：:])/u.test(line)) {
-        // 一行同时有动作和引号对白时，只取对白前的画面。引文必须能在原稿逐字核对。
-        const visual = line
-          .split(/[“「『"]|(?:说道?|喊道?|问道?|答道?)[：:]/u, 1)[0]
-          .trim();
-        if (visual.length > 1) pictures.push(visual);
+        const fragments = extract(line)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 1);
+        pictures.push(...fragments);
+        const visual = fragments.join("\n");
         if (/意识到|心如刀割|想起了|感到非常/u.test(line))
           notes.push(location + "，可把心理描写改成表情或动作。");
         // 只提醒明确写了长时特写的动作。审读员仍要看原句和前后反应。

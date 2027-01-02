@@ -302,6 +302,8 @@ export const writingRequestMessages = {
     "请创作 Agent 按当前审核和我已提交的选择生成修订候选并复审，保留原稿。",
   recheck: "请创作 Agent 重新审核当前骨架修订候选，保留原稿。",
   adopt: "采用当前复审通过的骨架候选，请创作 Agent 继续完成单集剧本。",
+  recheck_pictures:
+    "请只重新核对本集画面，用 1 次文字调用，不改稿，不重做其他审核。",
   write_episode: "请只写所选这一集，保留前集和待核对意见。",
   resume: "请创作 Agent 在现有文字预算内继续完成单集剧本。",
   fix: "请按审核意见自动修好这一稿，复审后继续写作。",
@@ -730,6 +732,7 @@ export const requestLabels = {
   repair: ["生成修订候选并复审", "正在提交修订与复审…"],
   adopt: ["采用候选并继续剧本", "正在采用候选并继续…"],
   recheck: ["重新复审候选", "正在提交复审…"],
+  recheck_pictures: ["重新核对本集画面", "正在提交画面复核…"],
   write_episode: ["只写这一集", "正在提交本集写作…"],
   resume: ["继续完成单集剧本", "正在接续剧本…"],
   fix: ["自动修好并继续", "正在提交修改…"],

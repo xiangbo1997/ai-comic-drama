@@ -320,6 +320,7 @@ export interface WritingJobSnapshot {
   baseVersion?: number;
   resultRevisionId?: string | null;
   runEpoch?: number;
+  pictureRecheck?: boolean;
   scriptSupplement?: boolean;
   scriptSupplementDimensions?: string[];
   rewriteScriptRevisionId?: string;
@@ -363,6 +364,14 @@ export interface WritingRunScope {
   unitKeys: string[];
 }
 export interface WritingSnapshot {
+  /** 旧画面材料确实缺字且只剩画面一项待核对。 */
+  pictureRecheck?: {
+    jobId: string;
+    reviewId: string;
+    revisionId: string;
+    unitKey: string;
+    episode: number;
+  };
   /** 当前导演委托中需要同稿补评的维度。只在上一次审核及任务仍有效时提供。 */
   directorScriptSupplement?: {
     priorRepairReviewId?: string;
@@ -614,6 +623,8 @@ export interface WritingJobRequest {
   preserveScript?: boolean;
   /** 只重试当前正文尚未完成的独立读演，不重复主审核。 */
   readthroughOnly?: boolean;
+  /** 仅限服务端按原任务、原范围和当前审核核实的单次画面复核。 */
+  pictureRecheck?: WritingSnapshot["pictureRecheck"];
   /** 仅供换集数时使用。上一轮的调用已叫停，新任务排在它后面。 */
   replacesActive?: boolean;
   directorContinuation?: boolean;

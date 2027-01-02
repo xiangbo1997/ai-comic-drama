@@ -8,6 +8,7 @@ import {
   directorScriptMissingDimensions,
   finishScriptSupplement,
   isMissingSkeletonScore,
+  pictureRecheckBase,
   recordReadthrough,
 } from "./quality-review";
 import {
@@ -397,6 +398,7 @@ export async function commitWritingResult(
         completeAfterConfirmation,
         directorGuidance,
         preserveScript,
+        pictureRecheck,
       } = readWritingRevisionJob(job.snapshot);
       const reviewCandidate = candidateId
         ? (skeletonCandidateArtifact(current) ??
@@ -407,7 +409,7 @@ export async function commitWritingResult(
         ? skeletonCandidateArtifact(current)
         : undefined;
       const changed =
-        (!!scriptSupplement &&
+        ((!!scriptSupplement || pictureRecheck) &&
           (!current ||
             current.locked ||
             current.confirmed ||
@@ -1074,7 +1076,8 @@ export async function commitWritingResult(
               !item.reviewCandidateRevisionId &&
               item.targetRevisionId === job.targetRevisionId
           ).length > 1;
-        const step = repeated ? null : planned;
+        // 单次画面复核到此为止，不得触发改稿或全剧续写。
+        const step = repeated || pictureRecheck ? null : planned;
         if (step && after.budgetUsed < after.budgetLimit) {
           // 后续步骤的业务校验失败时，保留本次已经保存的稿件和审核。
           await tx.$executeRaw`SAVEPOINT writing_continuation`;
@@ -1244,6 +1247,7 @@ async function prepareAttempt(
       parentReviewId,
       scriptSupplement,
       priorRepairReviewId,
+      pictureRecheck,
     } = readWritingRevisionJob(job.snapshot);
     const current = snapshot.artifacts.find(
       (item) => item.kind === job.artifactKind && item.unitKey === job.unitKey
@@ -1251,6 +1255,24 @@ async function prepareAttempt(
     if (
       (current?.revisionId ?? null) !== job.targetRevisionId ||
       (reviewId && current?.review?.id !== reviewId)
+    )
+      throw new Error("REVISION_CHANGED");
+    if (
+      pictureRecheck &&
+      (!reviewId ||
+        !current ||
+        !context.unit ||
+        job.action !== "review" ||
+        candidateId ||
+        scope?.unitKeys.length !== 1 ||
+        scope.unitKeys[0] !== job.unitKey ||
+        check?.channel !== "pictures" ||
+        second ||
+        !pictureRecheckBase(
+          current,
+          context.unit.order,
+          context.settings.storyBrief?.dialogueMode === "silent"
+        ))
     )
       throw new Error("REVISION_CHANGED");
     if (
@@ -1499,6 +1521,7 @@ async function runNextWritingJob(userId?: string) {
     directorDraftRepair,
     directorFinalRepair,
     readthroughOnly,
+    pictureRecheck,
   } = readWritingRevisionJob(job.snapshot);
   const revisingSkeleton =
     job.action === "revise" && job.artifactKind === "skeleton";
@@ -1656,9 +1679,36 @@ async function runNextWritingJob(userId?: string) {
     const readthroughFinal = readthroughOnly && reviewsEpisode;
     const singleFinal = reviewsEpisode && !scriptSupplement && !candidateId;
     if (singleFinal || readthroughFinal) context.compactFinal = true;
-    if (!selection) preflightWritingGeneration(context);
+    if (!selection && !pictureRecheck) preflightWritingGeneration(context);
     let result: WritingEngineResult;
-    if (readthroughOnly) {
+    if (pictureRecheck) {
+      const target = context.target;
+      const silent = context.settings.storyBrief?.dialogueMode === "silent";
+      const base =
+        target &&
+        context.unit &&
+        pictureRecheckBase(target, context.unit.order, silent);
+      if (!target || !base) throw new Error("REVISION_CHANGED");
+      const check = readthroughChecks(
+        target.text,
+        silent,
+        context.settings.writingAgentId
+      )[0];
+      const attempt = await prepareAttempt(
+        job.id,
+        job.leaseToken!,
+        job.fence,
+        context,
+        check
+      );
+      attemptId = attempt.id;
+      const answer = await generateReadthrough(check, config);
+      result = {
+        text: target.text,
+        content: target.content,
+        review: recordReadthrough(base, target, check, answer),
+      };
+    } else if (readthroughOnly) {
       const target = context.target;
       if (!target?.review || target.kind !== "script")
         throw new WritingGenerationError(
@@ -1778,6 +1828,7 @@ async function runNextWritingJob(userId?: string) {
       );
     }
     if (
+      !pictureRecheck &&
       sceneData(job).directorContinuation === true &&
       job.action === "review" &&
       job.artifactKind === "script" &&
@@ -2026,7 +2077,9 @@ async function runNextWritingJob(userId?: string) {
                       ? error.message
                       : error instanceof WritingGenerationError &&
                           error.issues.includes("invalid_readthrough")
-                        ? "独立读演未返回有效报告，正文审核结果已保留。请重试独立读演，不能把这次结果当作正文审核失败。"
+                        ? pictureRecheck
+                          ? "画面复核未返回有效报告。已保留正文和原审核，请打开本集核对。"
+                          : "独立读演未返回有效报告，正文审核结果已保留。请重试独立读演，不能把这次结果当作正文审核失败。"
                         : error instanceof WritingGenerationError &&
                             error.issues.includes("invalid_json")
                           ? "审核报告格式不完整，未采纳本次结果。当前稿件和上次审核意见已保留。"

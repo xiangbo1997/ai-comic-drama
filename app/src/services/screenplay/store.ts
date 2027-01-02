@@ -136,6 +136,10 @@ import type {
 } from "@/lib/screenplay/types";
 
 import type { WritingScriptImport } from "@/lib/screenplay/script-file";
+import {
+  previousPictureCheck,
+  readthroughChecks,
+} from "@/lib/screenplay/readthrough";
 import { heldRevision, reminderReview } from "./kept-draft";
 import { WritingGenerationError } from "./errors";
 import {
@@ -145,6 +149,7 @@ import {
   validateWritingContent,
 } from "./generation";
 import {
+  pictureRecheckBase,
   directorCarryReviewId,
   directorScriptMissingDimensions,
   directorStructureEvidence,
@@ -256,6 +261,7 @@ export function readWritingRevisionJob(snapshot: Prisma.JsonValue) {
       fields.scriptSupplement.every((d): d is string => typeof d === "string")
         ? fields.scriptSupplement
         : undefined,
+    pictureRecheck: fields.pictureRecheck === true,
     readthroughOnly: fields.readthroughOnly === true,
     directorDraftRepair:
       fields.directorContinuation === true &&
@@ -485,6 +491,9 @@ const jobSnapshot = ({
   ...job,
   ...writingJobSkills(snapshot),
   ...writingJobContinuationMarkers(snapshot ?? null),
+  ...(readWritingRevisionJob(snapshot ?? null).pictureRecheck && {
+    pictureRecheck: true,
+  }),
   ...(readWritingRevisionJob(snapshot ?? null).scriptSupplement && {
     scriptSupplement: true,
     scriptSupplementDimensions: readWritingRevisionJob(snapshot ?? null)
@@ -1243,6 +1252,94 @@ export async function snapshotWritingWorkspace(
   // 取当前版本最近一次完整复审。入队和提交各增加一个版本，作者改过稿或暂停后不能继承委托。
   const latest = w.jobs[0];
   const lastReviewJob = latest && readWritingRevisionJob(latest.snapshot);
+  // 只有确实以截断材料完成过本次画面审读，才能单独复核。新报告和失败回执不重复发起。
+  const scope = projection.runScope;
+  if (
+    scope?.unitKeys.length === 1 &&
+    writingScopeMatchesPlan(projection, scope) &&
+    directorWrites(projection) &&
+    projection.runMode === "auto" &&
+    projection.status === "needs_review" &&
+    projection.settings.specification.medium === "short_drama" &&
+    !projection.activeJob &&
+    !projection.jobs.some((j) => j.status === "UNKNOWN") &&
+    activeIdea &&
+    !activeIdea.stale &&
+    requirementsBaseline?.revisionId === activeIdea.revisionId &&
+    latest?.action === "review" &&
+    latest.artifactKind === "script" &&
+    latest.unitKey === scope.unitKeys[0] &&
+    latest.status === "SUCCEEDED" &&
+    !latest.stopRequestedAt &&
+    latest.baseVersion + 2 === projection.version &&
+    latest.runEpoch === projection.runEpoch &&
+    latest.targetRevisionId &&
+    latest.targetRevisionId === latest.resultRevisionId &&
+    latest.dependenciesHash &&
+    revisionSources.get(latest.targetRevisionId) === "ai" &&
+    projection.jobs[0]?.auto &&
+    projection.jobs[0]?.directorContinuation &&
+    !lastReviewJob?.candidateId &&
+    !lastReviewJob?.pictureRecheck &&
+    !projection.artifacts.some(
+      (a) => blocksDirectorWriting(a) || a.candidate
+    ) &&
+    ["skeleton", "plan", "outline", "beats"].every((kind) =>
+      writingUpstreamReady(
+        projection.artifacts.find(
+          (a) =>
+            a.kind === kind &&
+            (a.unitKey === "global" || a.unitKey === latest.unitKey)
+        )
+      )
+    )
+  ) {
+    const target = projection.artifacts.find(
+      (a) =>
+        a.revisionId === latest.targetRevisionId && a.unitKey === latest.unitKey
+    );
+    const unit = projection.units.find((u) => u.key === latest.unitKey);
+    const settings = writingWorkflowSnapshot(projection).settings;
+    const silent = settings.storyBrief?.dialogueMode === "silent";
+    if (
+      target?.review?.id &&
+      unit &&
+      target.dependenciesHash === latest.dependenciesHash &&
+      latest.createdAt.getTime() <= Date.parse(target.review.createdAt) &&
+      latest.updatedAt.getTime() >= Date.parse(target.review.createdAt) &&
+      pictureRecheckBase(target, unit.order, silent)
+    ) {
+      const old = previousPictureCheck(target.text, settings.writingAgentId);
+      const current = readthroughChecks(
+        target.text,
+        silent,
+        settings.writingAgentId
+      )[0];
+      if (
+        current.material !== old.material &&
+        (await db.writingAttempt.findFirst({
+          where: {
+            jobId: latest.id,
+            status: "RESPONSE_SAVED",
+            errorCode: null,
+            inputHash: stableHash({
+              revisionId: target.revisionId,
+              dependenciesHash: target.dependenciesHash,
+              ...old,
+            }),
+          },
+          select: { id: true },
+        }))
+      )
+        projection.pictureRecheck = {
+          jobId: latest.id,
+          reviewId: target.review.id,
+          revisionId: target.revisionId,
+          episode: unit.order,
+          unitKey: unit.key,
+        };
+    }
+  }
   const retryAllowed =
     latest?.status === "RESOLVED_RETRY" && projection.status === "paused";
   // 失败回执只供作者在原会话明确重试。核对未知调用会额外增加一次版本与运行代数。
@@ -3938,7 +4035,7 @@ export async function enqueueWritingJob(
       400
     );
   if (
-    request.readthroughOnly &&
+    (request.readthroughOnly || request.pictureRecheck) &&
     !(
       request.action === "review" &&
       request.artifactKind === "script" &&
@@ -4046,6 +4143,7 @@ export async function enqueueWritingJob(
       ? { completeAfterConfirmation: true }
       : {}),
     ...(request.preserveScript ? { preserveScript: true } : {}),
+    ...(request.pictureRecheck && { pictureRecheck: request.pictureRecheck }),
     ...(request.readthroughOnly ? { readthroughOnly: true } : {}),
     budgetLimit: request.budgetLimit ?? null,
     scope: request.scope ?? null,
@@ -4206,6 +4304,23 @@ export async function enqueueWritingJob(
   }
   const scope =
     request.scope == null ? null : WritingRunScopeZ.parse(request.scope);
+  if (
+    request.pictureRecheck &&
+    (!scope ||
+      !snapshot.pictureRecheck ||
+      request.readthroughOnly ||
+      request.reviewCandidateRevisionId ||
+      request.unitKey !== snapshot.pictureRecheck.unitKey ||
+      stableHash(scope) !== stableHash(snapshot.runScope) ||
+      stableHash(request.pictureRecheck) !==
+        stableHash(snapshot.pictureRecheck) ||
+      snapshot.budgetUsed >= snapshot.budgetLimit ||
+      !snapshot.settings.configId ||
+      !snapshot.settings.modelId)
+  )
+    throw new WritingStoreError(
+      "画面复核的范围、审核或文字额度有变化，请刷新后核对"
+    );
   if (scope && !request.auto)
     throw new WritingStoreError(
       "写作范围只用于自动续写，单步操作不会更改继续范围"
@@ -4596,6 +4711,10 @@ export async function enqueueWritingJob(
         ...(request.reviewCandidateRevisionId
           ? { reviewCandidateRevisionId: request.reviewCandidateRevisionId }
           : {}),
+        ...(request.pictureRecheck && {
+          pictureRecheck: true,
+          baseReviewId: request.pictureRecheck.reviewId,
+        }),
         ...(request.action === "revise" && target?.review?.id
           ? { baseReviewId: target.review.id }
           : {}),
