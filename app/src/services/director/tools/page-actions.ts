@@ -300,6 +300,29 @@ const someClips = z
     clips: z.array(clip).min(1).max(100).optional(),
   })
   .strict();
+export const stageActionInputs = {
+  stage_scene: z
+    .object({
+      episode: episode.optional(),
+      clip: clip.optional(),
+      shot: clip.optional(),
+      words: text.max(500),
+    })
+    .strict(),
+  check_cuts: z
+    .object({
+      episode: episode.optional(),
+      clips: z.array(clip).min(1).max(100).optional(),
+    })
+    .strict(),
+  fix_cuts: z
+    .object({
+      episode: episode.optional(),
+      clips: z.array(clip).min(1).max(100).optional(),
+    })
+    .strict(),
+};
+
 export const reviewActionInputs = {
   review_clips: someClips,
   apply_review: someClips,

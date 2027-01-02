@@ -67,6 +67,7 @@ import {
   reviewVideoBoardContinuity,
   inspectVideoBoardContinuity,
 } from "@/lib/video-board-continuity";
+import { cutIssues, cutName, mendCuts } from "@/lib/stage-cuts";
 import { VideoBoardDirector } from "./VideoBoardDirector";
 import { VideoBoardReviewTools } from "./VideoBoardReviewTools";
 import { BlockingPreviewPanel } from "./BlockingPreviewPanel";
@@ -206,9 +207,14 @@ export function VideoBoardWorkspace({
     studioTool(openedTool)
   );
   const [desk, setDesk] = useState(() => deskTool(openedTool));
+  const [deskShot, setDeskShot] = useState(0);
   const [taskError, setTaskError] = useState("");
   const [board, setBoard] = useState<Workspace | null>(null);
   const [document, setDocument] = useState<VideoBoardDocument | null>(null);
+  const cuts = useMemo(
+    () => cutIssues(document?.cards ?? []),
+    [document?.cards]
+  );
   const reviews = useMemo(
     () => reviewVideoBoardContinuity(document?.cards ?? []),
     [document?.cards]
@@ -969,6 +975,9 @@ export function VideoBoardWorkspace({
       );
       const unsure = [
         ...pending,
+        ...cutIssues(current.document.cards)
+          .filter(({ cardId }) => cardIds.includes(cardId))
+          .map((cut) => cutName(cut) + "，" + cut.message),
         ...notes.map((n) => n.shotId + " " + n.message),
       ];
       if (
@@ -2029,6 +2038,7 @@ export function VideoBoardWorkspace({
       <StageDesk
         key={activeCard.id}
         mode={desk}
+        shot={deskShot}
         card={activeCard}
         previous={document.cards[document.cards.indexOf(activeCard) - 1]}
         number={document.cards.indexOf(activeCard) + 1}
@@ -2222,8 +2232,31 @@ export function VideoBoardWorkspace({
       save={save}
       generate={generate}
       refresh={reload}
-      onDesk={setDesk}
+      onDesk={(mode, shot = 0) => {
+        setDeskShot(shot);
+        setDesk(mode);
+      }}
       desk={stageDesk}
+      cuts={cuts}
+      onMend={(ids, locked) => {
+        const current = documentRef.current!;
+        const { cards, done, left, changed, kept } = mendCuts(
+          current.cards,
+          ids,
+          locked
+        );
+        if (changed.length) update({ ...current, cards });
+        return [
+          done.length
+            ? `改好了 ${done.length} 处，动的是第 ${changed.map((i) => i + 1).join("、")} 段。`
+            : "这一处没能自动改好，请自己改。",
+          done.length && left.length && `还有 ${left.length} 处要你来定。`,
+          kept.length &&
+            `第 ${kept.map((i) => i + 1).join("、")} 段的整段文字是你亲手写的，没有动，只存了站位。`,
+        ]
+          .filter(Boolean)
+          .join("");
+      }}
     />
   );
 }

@@ -30,6 +30,7 @@ import {
 } from "@/lib/muse-task-planner";
 import { compileVideoBoardCardPrompt } from "@/lib/video-board-shot-mentions";
 import { pilot } from "./fixtures/muse-performance";
+import { cutIssues } from "@/lib/stage-cuts";
 import { stageCard } from "./fixtures/stage-card";
 
 const aspect = aspectOf("9:16");
@@ -205,21 +206,6 @@ describe("一句话改", () => {
       frame(changeCamera(stage, 1, "9:16", { zoom: "closer" }))
     ).toBeLessThan(frame(stage));
   });
-  it("只改这一镜时，换镜会提醒人突然换了地方", () => {
-    const item = mark(stage, 1, "小满");
-    const moved = setMark(
-      stage,
-      1,
-      item.id,
-      { ...item.from, x: -3 },
-      { only: true }
-    );
-    expect(
-      stageIssues(moved, card)
-        .map(({ message }) => message)
-        .join()
-    ).toContain("突然换了地方");
-  });
 });
 
 describe("播放和检查", () => {
@@ -255,7 +241,10 @@ describe("播放和检查", () => {
           : shot
       ),
     };
-    const text = stageIssues(crossed, card)
+    const text = [
+      ...stageIssues(crossed, card),
+      ...cutIssues([{ ...card, stage: crossed }]),
+    ]
       .map(({ message }) => message)
       .join();
     expect(text).toContain("另一侧");

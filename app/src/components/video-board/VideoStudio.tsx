@@ -24,7 +24,9 @@ import type {
 import { assetsHref } from "@/lib/assets/library";
 import { VIDEO_BOARD_MAX_IMAGES } from "@/lib/video-board-generation";
 import type { QualityReview } from "@/lib/video-quality";
+import type { CutIssue } from "@/lib/stage-cuts";
 import { ClipAssets } from "./ClipAssets";
+import { ClipCuts } from "./ClipCuts";
 import { ClipPrompt } from "./ClipPrompt";
 import { Clapperboard, Users } from "lucide-react";
 import { ClipPlayer, type Take } from "./ClipPlayer";
@@ -144,6 +146,8 @@ export function VideoStudio({
   refresh,
   onDesk,
   desk,
+  cuts,
+  onMend,
   tool,
   onTool,
 }: {
@@ -180,9 +184,13 @@ export function VideoStudio({
   tool?: StudioTool;
   onTool: (tool?: StudioTool) => void;
   /** 打开站位导演台或拍摄导演台。 */
-  onDesk: (mode: "stage" | "shoot") => void;
+  onDesk: (mode: "stage" | "shoot", shot?: number) => void;
   /** 打开着的导演台。 */
   desk?: ReactNode;
+  /** 前后两镜接不上的地方。 */
+  cuts: CutIssue[];
+  /** 自动改好这几处，locked 里的段（从 0 数）不动。返回写给作者看的结果。 */
+  onMend: (ids: string[], locked: ReadonlySet<number>) => string;
 }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -632,6 +640,19 @@ export function VideoStudio({
       action: edit("去剪辑"),
     };
 
+  const places = (test: (entry: TimelineItem) => boolean) =>
+    new Set(items.flatMap((entry, i) => (test(entry) ? [i] : [])));
+  const shotClips = places((entry) => !!entry.result || keepsOld(entry));
+  const busyClips = places((entry) => entry.busy);
+  const quotedCuts = quote
+    ? cuts.filter(({ from, to }) =>
+        quote.rows.some(
+          ({ id }) =>
+            chosen[id] &&
+            [cards[from.clip]?.id, cards[to.clip]?.id].includes(id)
+        )
+      ).length
+    : 0;
   const parts = active && describe(active);
   const attached = parts?.input.compiled?.attachments;
   const sentIds = attached && new Set(attached.map(({ id }) => id));
@@ -760,6 +781,12 @@ export function VideoStudio({
                 ))}
               </ul>
             )}
+            {quotedCuts > 0 && (
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                这几段有 {quotedCuts}{" "}
+                处和前后镜头接不上，写在下面，可以先改好再拍。
+              </p>
+            )}
           </div>
           <div className="flex gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
             {step.side}
@@ -795,6 +822,31 @@ export function VideoStudio({
           {notice}
         </p>
       )}
+      <ClipCuts
+        issues={cuts}
+        shot={shotClips}
+        busy={busyClips}
+        onFix={(ids) => {
+          // 点名的那几段可以改，别的拍好的不跟着动。
+          const named = new Set(
+            cuts.flatMap(({ id, to }) => (ids.includes(id) ? [to.clip] : []))
+          );
+          setNotice(
+            onMend(
+              ids,
+              new Set([
+                ...busyClips,
+                ...[...shotClips].filter((i) => !named.has(i)),
+              ])
+            )
+          );
+          ask.reset();
+        }}
+        onOpen={({ cardId, to }) => {
+          onActivate(cardId);
+          onDesk("stage", to.shot);
+        }}
+      />
       <div
         className={`grid items-start gap-4 ${embedded ? "lg:grid-cols-[15rem_minmax(0,1fr)]" : `lg:grid-cols-[15rem_minmax(0,1fr)] ${work && !collapsed ? "xl:grid-cols-[15rem_minmax(0,1fr)_22rem]" : ""}`}`}
       >

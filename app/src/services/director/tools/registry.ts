@@ -13,6 +13,7 @@ import { SCREENPLAY_ACTIONS } from "./screenplay-page";
 import { STORYBOARD_ACTIONS } from "./storyboard-page";
 import { VIDEO_ACTIONS } from "./video-page";
 import { REVIEW_ACTIONS } from "./video-review";
+import { STAGE_ACTIONS } from "./video-stage";
 
 /** 一句话最多连着做几步。 */
 const MAX_STEPS = 6;
@@ -24,6 +25,7 @@ export const PAGE_ACTIONS: Record<string, PageAction> = {
   ...ASSETS_ACTIONS,
   ...VIDEO_ACTIONS,
   ...REVIEW_ACTIONS,
+  ...STAGE_ACTIONS,
   ...EDIT_ACTIONS,
   ...MODEL_ACTIONS,
 };
@@ -149,7 +151,10 @@ export async function runPageActions(
     if (last.undone) break;
     done++;
     page = carry(page, call);
-    const changed = Object.hasOwn(VIDEO_ACTIONS, call.name) && page?.clip;
+    const changed =
+      (Object.hasOwn(VIDEO_ACTIONS, call.name) ||
+        call.name === "stage_scene") &&
+      page?.clip;
     if (changed && !PAGE_ACTIONS[call.name].readOnly) clips.add(changed);
   }
   const stopped = done < steps.length;

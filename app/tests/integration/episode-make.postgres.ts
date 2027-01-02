@@ -539,6 +539,42 @@ it("在对话里拍视频：查缺图、换衣服、去掉一样、改秒数，�
   ).rejects.toThrow("没有这个人");
   await expect(run("stage_camera", { clip: 1 })).rejects.toThrow("怎么改");
 
+  // 一句话搭场景：第一次格式不对会再问一次，做不到的说出来。
+  const wealth = async () =>
+    (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).credits;
+  const coins = await wealth();
+  model.mockResolvedValueOnce("好的，我来摆").mockResolvedValueOnce(
+    JSON.stringify({
+      props: [{ do: "add", name: "桌子", shape: "table", x: "center" }],
+      people: [{ do: "place", who: "母亲", x: "left", pose: "sit", on: null }],
+      cameras: [],
+      missing: ["灯光暗一点"],
+    })
+  );
+  const scene = await run("stage_scene", {
+    clip: 1,
+    words: "桌子在中间，母亲坐左边，灯光暗一点",
+  });
+  expect(scene.text).toContain("摆好了");
+  expect(scene.text).toContain("没做到的：灯光暗一点");
+  const [built] = await cards();
+  expect(built.stage!.props.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(["桌子", "椅子"])
+  );
+  model.mockResolvedValue("听不懂");
+  await expect(run("stage_scene", { clip: 1, words: "随便" })).rejects.toThrow(
+    "什么都没改"
+  );
+  model.mockReset();
+
+  // 开拍前检查衔接，再改好。
+  const clean = await run("check_cuts", {});
+  expect(clean.undone).toBeUndefined();
+  expect(clean.text).toMatch(/没查出|接不上/u);
+  const mended = await run("fix_cuts", {});
+  expect(mended.text).toMatch(/不用改|改好了|要你来定/u);
+  expect(await wealth()).toBe(coins);
+
   const before = (
     await prisma.user.findUniqueOrThrow({ where: { id: userId } })
   ).credits;
