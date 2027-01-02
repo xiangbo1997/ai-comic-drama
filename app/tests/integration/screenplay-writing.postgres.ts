@@ -1977,6 +1977,17 @@ it("真实DB：超长正文修复保留已确认稿件和审核，记录校验�
   ))!;
   const before = reviewed.artifacts.find(({ id }) => id === base.id)!;
   expect(before.confirmed).toBe(true);
+  await expect(
+    startWritingJob(owner, original.id, {
+      action: "revise",
+      artifactKind: "script",
+      unitKey: "e1",
+      expectedVersion: reviewed.version,
+      auto: true,
+      directorContinuation: true,
+      idempotencyKey: randomUUID(),
+    })
+  ).rejects.toThrow("人工锁定");
   const queued = await submit("revise", reviewed.version);
   const jobId = queued.activeJob!.id;
   const response = JSON.stringify({

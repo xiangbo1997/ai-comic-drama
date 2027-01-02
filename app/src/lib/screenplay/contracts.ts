@@ -1847,10 +1847,12 @@ export function nextWritingStep(
         a.skeletonCandidates?.some((candidate) => !candidate.stale)
         ? null
         : { action: kind, artifactKind: kind, unitKey: key };
-    if (blocksDirectorWriting(a)) return null;
+    // 只读解析和审核允许在剧本页重新发起，不能因此改写受保护的原稿。
     if (a.projectionStatus === "stale")
       return { action: "parse", artifactKind: kind, unitKey: key };
     if (currentReview(a)) return undefined;
+    if (blocksDirectorWriting(a) && writingReviewMatchesArtifact(a))
+      return null;
     // 入队时在同一事务里另存提醒记录，这里只用来算下一步。
     const reminder = snapshot.directorReminder;
     if (

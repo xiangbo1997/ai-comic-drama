@@ -1,3 +1,4 @@
+import { MAX_CREATION_EPISODES } from "@/lib/creation-agent";
 import type {
   AgentWritingNotice,
   AgentWritingOption,
@@ -98,7 +99,7 @@ export function nextEpisodeWriting(draft: WritingSnapshot) {
     draft.budgetLimit - draft.budgetUsed < 2 ||
     !draft.settings.configId ||
     !draft.settings.modelId ||
-    draft.units.length > 20 ||
+    draft.units.length > MAX_CREATION_EPISODES ||
     draft.artifacts.some(
       (a) =>
         blocksDirectorWriting(a) ||
@@ -117,11 +118,18 @@ export function nextEpisodeWriting(draft: WritingSnapshot) {
     !currentReview(plan)
   )
     return;
-  for (const unit of [...draft.units].sort((a, b) => a.order - b.order)) {
+  const ordered = [...draft.units].sort((a, b) => a.order - b.order);
+  if (
+    ordered.some(
+      (unit, index) =>
+        unit.order !== index + 1 || unit.unitType !== "episode" || !unit.key
+    )
+  )
+    return;
+  for (const unit of ordered) {
     const own = draft.artifacts.filter((a) => a.unitKey === unit.key);
     const script = own.find((a) => a.kind === "script");
     if (
-      unit.unitType !== "episode" ||
       own.some(
         (a) =>
           a.stale ||

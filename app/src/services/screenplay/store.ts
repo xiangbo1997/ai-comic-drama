@@ -3709,7 +3709,7 @@ function requireAction(
   snapshot: WritingSnapshot,
   request: Pick<
     WritingJobRequest,
-    "action" | "artifactKind" | "unitKey" | "selection"
+    "action" | "artifactKind" | "unitKey" | "selection" | "directorContinuation"
   >
 ) {
   if (
@@ -3726,7 +3726,8 @@ function requireAction(
   )
     throw new WritingStoreError("请先生成或保存当前稿件");
   if (
-    (target?.locked || (target?.confirmed && request.action === "revise")) &&
+    // 确认稿仍允许作者在剧本页主动修订，导演不能在自动续写时覆盖。
+    (target?.locked || (target?.confirmed && request.directorContinuation)) &&
     !request.selection &&
     !["review", "final_review", "parse"].includes(request.action)
   )

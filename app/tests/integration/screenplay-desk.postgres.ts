@@ -184,6 +184,8 @@ it("作者改过的故事结构锁着，换故事也不清掉", async () => {
   });
   state = await start(state);
   expect(skeleton(state)!.text).toBe("沈桂兰自己写的故事。");
+  expect(skeleton(state)!.locked).toBe(true);
+  expect(["review", "parse"]).toContain(state.activeJob?.action);
 });
 
 it("写作中不能删；暂停后能删，只从列表里隐藏", async () => {
