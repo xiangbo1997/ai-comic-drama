@@ -19,8 +19,8 @@ const KIND = "screenplay_research";
 const taskId = (userId: string, operationId: string) =>
   `screenplay-research-${stableHash([userId, operationId])}`;
 const log = createLogger("services:screenplay-research");
-// 关键词提取、联网搜索和生成建议依次执行，合计最多约 8 分半。
-const taskTimeoutMs = 10 * 60_000;
+// 关键词提取、联网搜索和生成建议依次执行，建议不能用时再要一次，合计最多约 11 分半。
+const taskTimeoutMs = 13 * 60_000;
 
 export async function readScreenplayResearch(
   userId: string,

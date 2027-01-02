@@ -472,6 +472,8 @@ export interface AudienceFeedback {
 export interface WritingGenerationContext {
   /** 只写进长度日志的任务编号。 */
   traceId?: string;
+  /** 作者不要的名字，以及写出来时换成什么。不影响恢复已返回的报告。 */
+  nameSwaps?: import("./rejected-names").NameSwap[];
   /** 覆盖环境开关，供对比工具固定精简前后两种写法。 */
   trimContext?: boolean;
   outputRetry?: WritingOutputRetry;

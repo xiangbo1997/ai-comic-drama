@@ -1,3 +1,8 @@
+import {
+  freshNames,
+  rejectedNameRule,
+  swapNames,
+} from "@/lib/screenplay/rejected-names";
 import { writingStoryRequirements } from "@/lib/screenplay/story-requirements";
 import {
   contextTrimEnabled,
@@ -184,7 +189,7 @@ const canonicalSkeleton = (target: WritingArtifactSnapshot) => {
   );
 };
 
-export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v32";
+export const WRITING_PROMPT_VERSION = "screenplay-2027-01-02-v33";
 const MAX_PROMPT_CHARS = 150000;
 export { WritingGenerationError, WritingRepairRegressionError } from "./errors";
 function object(value: unknown): Record<string, unknown> {
@@ -2421,7 +2426,12 @@ function prepareWritingContext(
   const feedbackInstruction = built.payload.audienceFeedback?.length
     ? "\naudienceFeedback 是作者录入的前几集真实留存。只据此调整本集对应位置的节奏，例如掉点在开场就把冲突提前，掉点在中段就删解释、补一次局面变化。一集数据不能证明原因，不改已定的人物、情节和结局。"
     : "";
-  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${feedbackInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${adaptationInstruction}${endingInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${agentGuidance && "\n" + agentGuidance}${alternativesInstruction}${titleInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
+  const nameInstruction =
+    isReview || ctx.action === "parse"
+      ? ""
+      : (ctx.action === "skeleton" ? "\n" + freshNames : "") +
+        rejectedNameRule((ctx.nameSwaps ?? []).map(({ from }) => from));
+  const system = `${systemBase}${performance}${techniqueInstruction}${referenceInstruction}${continuityInstruction}${episodeInstruction}\n${taskInstruction(ctx)}${comicScriptFormat}${carryInstruction}${feedbackInstruction}${repairScopeInstruction}${scriptRepairInstruction(ctx)}${planningInstruction}${preservePlannedEvents}${requirementsInstruction}${requirementsBaselineInstruction}${adaptationInstruction}${endingInstruction}${creationPlanInstruction}${factInstruction}${tagInstruction}${priority}${personalRules}${skillInstructions}${agentGuidance && "\n" + agentGuidance}${alternativesInstruction}${titleInstruction}${nameInstruction}\n严格满足JSON Schema：${JSON.stringify(z.toJSONSchema(requestedSchema, { io: "output" }))}\n提示词版本：${WRITING_PROMPT_VERSION}`;
   return { built, schema, isReview, system, reviewSkill };
 }
 
@@ -3084,7 +3094,7 @@ export async function generateWritingArtifact(
   ];
   if (ctx.outputRetry)
     input[0].content += "\n" + retryInstruction[ctx.outputRetry];
-  const response = await chatCompletion(input, {
+  const raw = await chatCompletion(input, {
     config,
     purpose: isReview ? "writing_review" : "writing_draft",
     temperature: isReview
@@ -3106,6 +3116,16 @@ export async function generateWritingArtifact(
       ctx.settings.technique === "motion_comic",
     redactObservability: true,
   });
+  // 在解析前换名，人物表、台词和正文用的是同一个新名字。审核和作者原稿不动。
+  const response =
+    isReview || ctx.action === "parse" || !ctx.nameSwaps?.length
+      ? raw
+      : swapNames(
+          raw.replace(/(?<!\\)\\u([4-9][0-9a-f]{3})/giu, (_, code) =>
+            String.fromCharCode(parseInt(code, 16))
+          ),
+          ctx.nameSwaps
+        );
   if (compact) return compactResult(response, ctx, config.model, prepared);
   if (isReview)
     return readWritingReviewResponse(response, ctx, config.model, prepared);

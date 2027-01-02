@@ -14,8 +14,77 @@ export const discussionChoicePolicy =
   '当作者需要在已有故事板修订方案中选定另存范围时，单题选项可附 revision，例如 {"label":"首场试编","revision":{"episode":1,"sceneIds":["1-1"],"pilot":true,"deliverable":"storyboard_with_muse_execution"}}，依实际场号填写。只改画面描述用 storyboard，整集才省略 sceneIds。纯讨论选项不附此字段。' +
   "正文用自然中文回答。需要作者选择时，在正文后另起一行，以 <questions> 开头，直接写上述 JSON 数组并以 </questions> 结尾，标签内不加代码围栏。不要把整篇正文包进 JSON。";
 
+const clip = (value: unknown, max: number) => {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > max ? text.slice(0, max - 1) + "…" : text;
+};
+/** 会执行操作的选项必须原样合格，只有纯偏好选项可以裁短。 */
+const acts = (item: object) =>
+  ["revision", "query", "optionId", "sourceId", "resolution"].some(
+    (key) => key in item
+  );
+
+/** 模型给的问题常有一处超长、多一个选项或只有一个选项，裁到能显示的样子。 */
+function tidyQuestions(value: unknown): unknown {
+  const wrapped =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? ((value as { questions?: unknown }).questions ?? [value])
+      : value;
+  if (!Array.isArray(wrapped)) return value;
+  const asked = new Set<string>();
+  return wrapped
+    .flatMap((raw: unknown) => {
+      const item = (raw ?? {}) as { question?: unknown; options?: unknown };
+      const question = clip(item.question, 240);
+      if (!question || asked.has(question)) return [];
+      asked.add(question);
+      const given: unknown[] = Array.isArray(item.options) ? item.options : [];
+      if (given.some((o) => o && typeof o === "object" && acts(o)))
+        return [{ question, options: given }];
+      const labels = new Set<string>();
+      let recommended = false;
+      const options = given.flatMap((raw) => {
+        const o = (typeof raw === "string" ? { label: raw } : (raw ?? {})) as {
+          label?: unknown;
+          description?: unknown;
+          recommended?: unknown;
+        };
+        const label = clip(o.label, 160);
+        if (!label || labels.has(label)) return [];
+        labels.add(label);
+        const description = clip(o.description, 220);
+        const first = o.recommended === true && !recommended;
+        recommended ||= first;
+        return [
+          {
+            label,
+            ...(description && { description }),
+            ...(first && { recommended: true }),
+          },
+        ];
+      });
+      // 只给了一个选项就不是选择，改成直接提问。重复的选项说明模型没想清楚，不显示。
+      if (given.length === 1) return [{ question, options: [] }];
+      if (given.length && options.length < 2) return [];
+      const pick = options.findIndex((o) => "recommended" in o);
+      return [
+        {
+          question,
+          options:
+            pick > 3
+              ? [...options.slice(0, 3), options[pick]]
+              : options.slice(0, 4),
+        },
+      ];
+    })
+    .slice(0, 3);
+}
+
 export function readAuthorQuestions(value: unknown) {
-  const result = CreationQuestionsZ.safeParse(value);
+  const strict = CreationQuestionsZ.safeParse(value);
+  const result = strict.success
+    ? strict
+    : CreationQuestionsZ.safeParse(tidyQuestions(value));
   if (!result.success || !checkTextSafety(JSON.stringify(result.data)).safe)
     return;
   return result.data;

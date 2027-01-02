@@ -6,7 +6,15 @@ import { prepareScreenplayStoryboard } from "@/services/screenplay/storyboard";
 import { STORY_DOCTOR_DIMENSIONS } from "@/lib/screenplay/contracts";
 import type { QualityReviewOutput } from "@/lib/screenplay/quality-review";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { closeDirectorLeftovers } from "./director-leftovers";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
@@ -2187,10 +2195,8 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
       where: { id: revise.id },
       include: { attempts: { orderBy: { number: "asc" } } },
     });
-    // 保留原稿并另存候选的任务记为 CONFLICT，等作者决定。
-    expect(row.status).toBe(mode === "第二次正常" ? "SUCCEEDED" : "CONFLICT");
-    if (mode === "第二次正常") expect(row.error).toBeNull();
-    else expect(row.error).toContain("两稿比较的结果不完整");
+    expect(row.status).toBe("SUCCEEDED");
+    expect(row.error).toBeNull();
     expect(after.error ?? "").not.toContain("达到输出上限");
     expect(row.attempts.every((a) => a.status === "RESPONSE_SAVED")).toBe(true);
     const saved = after.artifacts.find((a) => a.kind === "beats")!;
@@ -2213,10 +2219,218 @@ it.each(["第二次正常", "两次都截断", "额度不够重试"] as const)(
     expect(row.attempts).toHaveLength(mode === "两次都截断" ? 3 : 2);
     expect(saved.revisionId).toBe(draft.revisionId);
     expect(saved.text).toBe(draft.text);
-    expect(saved.candidate?.text).toContain("姐姐接过走动的表");
-    expect(after.activeJob).toBeNull();
+    // 改稿留在历史里并记下原因，原稿不用作者挑就接着写正文。
+    expect(saved.candidate).toBeUndefined();
+    const held = await prisma.writingRevision.findUniqueOrThrow({
+      where: { id: row.resultRevisionId! },
+    });
+    expect(held.text).toContain("姐姐接过走动的表");
+    expect(JSON.stringify(held.inputManifest)).toContain(
+      "两稿比较的结果不完整"
+    );
+    expect(after.activeJob).toMatchObject({
+      action: "script",
+      artifactKind: "script",
+    });
   }
 );
+
+describe("A-184 A-185 A-186 改稿比不出更好", () => {
+  const hold = "两次比较未能确认改稿更好，已保留原稿。可打开历史核对改动。";
+  async function heldAt(kind: "plan" | "outline" | "beats" | "script") {
+    const c = await showBrief();
+    const { userId, state } = c;
+    await c.send({
+      message: writingRequestMessages.confirm_brief,
+      writingRequest: c.card,
+    });
+    await drain(
+      userId,
+      state,
+      undefined,
+      false,
+      kind === "script" ? true : kind
+    );
+    const draft = (await state()).artifacts.find((a) => a.kind === kind)!;
+    const job = (await claimWritingJob(userId))!;
+    const quote = kind === "plan" ? "姐妹和好" : "妹妹转动发条";
+    const issue = {
+      dimensionKey: "causality",
+      status: "INSUFFICIENT_EVIDENCE" as const,
+      severity: "suggestion" as const,
+      priority: "P1" as const,
+      location: "第1集交接",
+      message: "接受旧表缺少动机",
+      proposedChange: "补一个前置动作",
+      episodes: [1],
+      acceptance: "可以看出原因",
+      why: "缺少铺垫",
+      evidence: quote,
+      citations: [{ revisionId: draft.revisionId, episode: 1, quote }],
+    };
+    await commitWritingResult(job.id, job.leaseToken!, job.fence, {
+      text: draft.text,
+      content: draft.content,
+      review: {
+        status: "needs_review",
+        summary: "仍有待修的因果转折",
+        dimensions: [],
+        issues: [issue],
+        contentHash: draft.contentHash,
+        dependenciesHash: job.dependenciesHash,
+        model: "local-test",
+        createdAt: new Date().toISOString(),
+        readManifest: [
+          { id: draft.revisionId, hash: draft.contentHash, scope: "full" },
+        ],
+        quality: {
+          protocol: 2,
+          revisionId: draft.revisionId,
+          version: 1,
+          coveredEpisodes: [1],
+          chains: [],
+          counts: { P0: 0, P1: 1, P2: 0, P3: 0 },
+          keyIssueIds: [],
+          repairOrder: [],
+          nextStage: "repair_required",
+        },
+      },
+    });
+    const revise = (await claimWritingJob(userId))!;
+    expect(revise).toMatchObject({ action: "revise", artifactKind: kind });
+    const commit = () =>
+      commitWritingResult(revise.id, revise.leaseToken!, revise.fence, {
+        text: draft.text + "\n改稿",
+        content: draft.content,
+        comparison: { votes: [], hold },
+      });
+    return { ...c, draft, revise, commit };
+  }
+
+  it.each(["plan", "outline", "beats", "script"] as const)(
+    "%s 用原稿接着写完，不让作者挑稿",
+    async (kind) => {
+      const { userId, id, read, state, draft, revise, commit } =
+        await heldAt(kind);
+      await commit();
+      const after = await state();
+      const saved = after.artifacts.find((a) => a.kind === kind)!;
+      expect(saved).toMatchObject({
+        revisionId: draft.revisionId,
+        text: draft.text,
+        candidate: undefined,
+        review: {
+          status: "pass",
+          editorialReviewer: { name: "导演 · 保留原稿" },
+          issues: [{ severity: "suggestion", message: "接受旧表缺少动机" }],
+        },
+      });
+      expect(after.status).toBe("running");
+      expect(after.activeJob).toMatchObject({
+        artifactKind: {
+          plan: "outline",
+          outline: "beats",
+          beats: "script",
+          script: "plan",
+        }[kind],
+      });
+      expect(
+        await prisma.writingJob.findUniqueOrThrow({ where: { id: revise.id } })
+      ).toMatchObject({ status: "SUCCEEDED", error: null });
+      const steps = await drain(userId, state);
+      expect(steps).not.toContain("revise:" + kind);
+      expect(steps.at(-1)).toBe("final_review:plan");
+      expect((await state()).status).toBe("completed");
+      const notice = JSON.stringify((await read()).writingNotice ?? {});
+      expect(notice).not.toMatch(/待核对候选|挑选/u);
+      const { revisions } = await readWritingHistory(userId, id, {
+        artifactId: draft.id,
+        limit: 10,
+      });
+      expect(revisions.find((r) => r.text.endsWith("改稿"))).toMatchObject({
+        candidate: false,
+        held: true,
+        isCurrent: false,
+      });
+    }
+  );
+
+  it("剩下的意见要作者决定时照旧停下，原因不写成挑稿", async () => {
+    const { state, draft, commit } = await heldAt("outline");
+    const review = (await state()).artifacts.find(
+      (a) => a.kind === "outline"
+    )!.review!;
+    await prisma.writingReview.update({
+      where: { id: review.id! },
+      data: {
+        report: writingJson({
+          ...review,
+          issues: review.issues.map((i) => ({
+            ...i,
+            severity: "warning",
+            repair: "author",
+          })),
+        }),
+      },
+    });
+    await commit();
+    const after = await state();
+    expect(after.activeJob).toBeNull();
+    expect(after.status).toBe("needs_review");
+    expect(after.jobs[0].stop?.code).toBe("author_decision");
+    expect(after.artifacts.find((a) => a.kind === "outline")).toMatchObject({
+      revisionId: draft.revisionId,
+      review: { status: "needs_review" },
+    });
+  });
+
+  it("以前已经停在挑稿的作品，打开后直接给出继续，点一次能写完", async () => {
+    const { userId, id, read, send, state, revise, commit } =
+      await heldAt("outline");
+    const before = await state();
+    const reviewId = before.artifacts.find((a) => a.kind === "outline")!.review!
+      .id;
+    await commit();
+    // 还原修复前的数据：没有保留原稿的记录，任务记为冲突，工作区暂停。
+    await prisma.writingJob.deleteMany({
+      where: { workspaceId: id, status: "QUEUED" },
+    });
+    const outline = (await state()).artifacts.find(
+      (a) => a.kind === "outline"
+    )!;
+    await prisma.writingReview.deleteMany({
+      where: { revisionId: outline.revisionId, id: { not: reviewId } },
+    });
+    await prisma.writingJob.update({
+      where: { id: revise.id },
+      data: {
+        status: "CONFLICT",
+        error: hold,
+        snapshot: writingJson({
+          ...(revise.snapshot as Record<string, unknown>),
+          stop: {
+            code: "candidate",
+            stage: "outline",
+            at: new Date().toISOString(),
+          },
+        }),
+      },
+    });
+    await prisma.writingWorkspace.update({
+      where: { id },
+      data: { status: "paused", activeJobId: null, error: hold },
+    });
+    const notice = (await read()).writingNotice!;
+    expect(JSON.stringify(notice)).not.toMatch(/待核对候选|挑选/u);
+    const request = notice.options![0].request!;
+    await send({
+      message: writingRequestMessages[request.action],
+      writingRequest: request,
+    });
+    await drain(userId, state);
+    expect((await state()).status).toBe("completed");
+  });
+});
 
 it.each(["plan", "outline", "beats", "script"] as const)(
   "导演补写 %s 的虚构因果缺口，原稿审核有部分引文失配仍按本版可定位引文续修",

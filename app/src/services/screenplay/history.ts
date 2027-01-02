@@ -8,6 +8,7 @@ import {
   writingUnitType,
 } from "@/lib/screenplay/contracts";
 import type { WritingArtifactKind } from "@/lib/screenplay/types";
+import { heldRevision } from "./kept-draft";
 import {
   computeWritingDependencies,
   lockWritingWorkspace,
@@ -98,7 +99,9 @@ export async function readWritingHistory(
           dependenciesHash: revision.dependenciesHash,
           source: revision.source,
           skills: Array.isArray(manifest.skills) ? manifest.skills : [],
-          candidate: revision.candidate,
+          // 比不出更好的改稿可以恢复，不当成等人挑的候选。
+          candidate: revision.candidate && !heldRevision(manifest),
+          ...(heldRevision(manifest) ? { held: true } : {}),
           createdAt: revision.createdAt.toISOString(),
           isCurrent: revision.id === artifact.currentRevisionId,
           ...(revision.reviews[0]
@@ -146,7 +149,7 @@ export async function restoreWritingRevision(
       where: { id: restore.revisionId, artifactId: artifact.id },
     });
     if (!source) throw new WritingStoreError("找不到历史版本", 404);
-    if (source.candidate)
+    if (source.candidate && !heldRevision(source.inputManifest))
       throw new WritingStoreError("候选稿请通过采用候选处理，不能从历史恢复");
     if (artifact.kind === "idea")
       return restoreWritingRequirementsDraft(tx, workspace, source);
